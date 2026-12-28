@@ -1,0 +1,113 @@
+@import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Righteous&display=swap');
+
+:root {
+  --bg-1: #1a0b2e;
+  --bg-2: #07020f;
+  --ink: #f6efff;
+  --muted: #b9a8d6;
+  --card: rgba(255, 255, 255, 0.07);
+  --card-line: rgba(255, 255, 255, 0.14);
+  --pink: #ff4fd8;
+  --cyan: #4de8ff;
+  --gold: #ffd166;
+  --good: #3dffa2;
+  --bad: #ff5d73;
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; height: 100%; }
+
+body {
+  font-family: 'Fredoka', system-ui, sans-serif;
+  color: var(--ink);
+  background: radial-gradient(ellipse at 20% 0%, #3b1466 0%, transparent 55%),
+              radial-gradient(ellipse at 90% 100%, #0f3a5c 0%, transparent 50%),
+              linear-gradient(160deg, var(--bg-1), var(--bg-2));
+  background-color: var(--bg-2);
+  background-attachment: fixed;
+  overflow-x: hidden;
+}
+
+.logo {
+  font-family: 'Righteous', 'Fredoka', sans-serif;
+  letter-spacing: 0.04em;
+  background: linear-gradient(90deg, var(--pink), var(--cyan));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 18px rgba(255, 79, 216, 0.35));
+  margin: 0;
+}
+
+button {
+  font-family: inherit;
+  font-weight: 600;
+  border: 0;
+  cursor: pointer;
+  color: #1a0b2e;
+  background: linear-gradient(135deg, var(--gold), #ff9f5a);
+  border-radius: 999px;
+  box-shadow: 0 6px 0 #b05a1e, 0 10px 30px rgba(255, 159, 90, 0.3);
+  transition: transform 0.08s, box-shadow 0.08s, opacity 0.2s;
+}
+button:active { transform: translateY(4px); box-shadow: 0 2px 0 #b05a1e; }
+button:disabled { opacity: 0.4; cursor: not-allowed; filter: grayscale(0.6); }
+button.ghost {
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+  border: 2px solid var(--card-line);
+}
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  font-weight: 700;
+  color: #1a0b2e;
+  flex: none;
+}
+
+/* Crystal ball */
+.ball {
+  position: relative;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.55), transparent 22%),
+              radial-gradient(circle at 50% 55%, #7b3fe4 0%, #3a1579 55%, #170733 100%);
+  box-shadow: 0 0 60px rgba(160, 90, 255, 0.55), inset 0 -20px 50px rgba(0,0,0,0.5);
+  overflow: hidden;
+}
+.ball::before {
+  content: '';
+  position: absolute;
+  inset: -30%;
+  background: conic-gradient(from 0deg, transparent, rgba(77,232,255,0.35), transparent, rgba(255,79,216,0.35), transparent);
+  animation: swirl 6s linear infinite;
+  filter: blur(12px);
+}
+@keyframes swirl { to { transform: rotate(360deg); } }
+
+@keyframes pop-in {
+  0% { opacity: 0; transform: scale(0.6) translateY(20px); }
+  70% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}
+@keyframes pulse-glow {
+  0%, 100% { box-shadow: 0 0 40px rgba(160, 90, 255, 0.45), inset 0 -20px 50px rgba(0,0,0,0.5); }
+  50% { box-shadow: 0 0 90px rgba(77, 232, 255, 0.7), inset 0 -20px 50px rgba(0,0,0,0.5); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
+}
