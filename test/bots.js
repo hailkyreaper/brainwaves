@@ -25,6 +25,7 @@ function human(name, code) {
       if (t.role === 'audience' && s.settings.audienceBets && t.myBet == null) once(k, () => sock.emit('player:bet', { bet: 1 }));
     }
     if (s.phase === 'judging' && t.role === 'audience' && !t.myJudged) once(k, () => sock.emit('player:judge', { matches: [] }));
+    if (s.phase === 'intro' && s.me.vip) once('intro', () => setTimeout(() => sock.emit('player:skip'), 100));
     if ((s.phase === 'reveal' || s.phase === 'scores') && s.me.vip) once(k, () => setTimeout(() => sock.emit('player:skip'), 100));
   });
   return { sock, join: () => new Promise((res) => sock.emit('player:join', { code, name, token: `t-${name}-${code}` }, res)) };
@@ -42,7 +43,7 @@ function playGame(label, setup) {
         console.log(`${label}: ${s.turn} turns, phases: ${[...phases].join(', ')}`);
         console.log(`  ranking: ${s.ranking.map((p) => `${p.bot ? '🤖' : ''}${p.name}=${p.score}`).join(' ')}`);
         host.disconnect();
-        resolve(s);
+        resolve({ ...s, phasesSeen: phases });
       }
     });
     host.emit('host:create', {}, async ({ code }) => {
@@ -69,13 +70,14 @@ function playGame(label, setup) {
   });
   if (s1.ranking.filter((p) => p.bot).length !== 3) fail('expected 3 bots after adding 3');
 
-  // 2 humans, no bots.
-  await playGame('2 humans', async (code) => {
+  // 2 humans, no bots: no spinner, no vote, no Audience.
+  const s2 = await playGame('2 humans', async (code) => {
     const a = human('Kai', code);
     const b = human('Wife', code);
     if (!(await a.join()).ok || !(await b.join()).ok) fail('join');
     return a;
   });
+  if (s2.phasesSeen.has('spinning') || s2.phasesSeen.has('voting')) fail('2-player game showed a spinner or a vote');
   console.log('PASS');
   process.exit(0);
 })();

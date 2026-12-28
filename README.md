@@ -32,12 +32,12 @@ A couch party game about reading each other's minds. The TV is the game board, a
    | 2 | 2 | 3 | 5 | 7 |
    | 3 | 4 | 6 | 9 | 12 |
 
-   Answers like "pizzas" and "Pizza" match automatically. The audience votes on close calls like "Soda" vs "Coke".
+   Answers like "pizzas" and "Pizza" match automatically. Answers that are close but not the same ("sun" and "Sunday") become a **close call** for the Audience to judge. After the reveal, the pair can tap **We meant the same thing** on any miss to send it to the Audience. With 2 players, that counts straight away.
 5. **Mind Meld:** 3 out of 3 is a Mind Meld 🧠. Each Mind Meld in a row after the first earns **+2 bonus** points.
 6. **Audience bets:** while the pair answers, everyone else bets how many they'll match (0–3). An exact guess earns **+1**.
 7. **Win:** first to 13 wins (or 7, 21 or 30). End-of-game awards include Soulmates, Mind Melder, Telepathy Master, Fortune Teller and Lone Wolf.
 
-**Lobby options** (on the TV or the VIP's phone): target score, which difficulties are in the deck, audience bets on or off, and **Fresh cards only**.
+**Game setup** (on the host's phone): points to win, time to answer (30, 50 or 75 seconds), card levels, audience bets, **New cards only**, and the **How to play** intro, which shows before turn 1 of the first game.
 Fresh cards only means the TV's browser remembers every card you've played, so they don't come back on later game nights. Use **↺ Reset** on the TV to start over.
 
 Plays best with 3 to 13 players, but 2 works. With only 2 players, the card is picked randomly and there's no audience. **Testing with fewer people?** Press **＋ Add bot** in the lobby (on the TV or the VIP's phone). Bots take turns, vote, bet, judge and answer, and they sometimes "read the mind" of a human partner so you can see matches. Phones can lock or refresh mid-game, and they rejoin automatically.

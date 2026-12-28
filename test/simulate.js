@@ -18,19 +18,23 @@ const difficultiesSeen = new Set();
 const playedThisGame = [];
 let melds = 0;
 let cyPaired = false;
+let appealSeen = false;
 let hostState = null;
 host.on('card:played', ({ id }) => playedThisGame.push(id));
 host.on('state', (s) => {
+  if (process.env.TRACE && (!hostState || hostState.phase !== s.phase)) console.log(`${(Date.now() % 100000) / 1000}s ${s.phase} turn ${s.turn}${s.current && s.current.inAppeal ? ' (appeal)' : ''}`);
   if (s.phase === 'reveal' && (!hostState || hostState.phase !== 'reveal') && s.current.results.meld) melds++;
   hostState = s;
   phasesSeen.add(s.phase);
+  if (s.phase === 'judging' && s.current.inAppeal) appealSeen = true;
   if (s.current && s.current.mode) modesSeen.add(s.current.mode);
   if (s.current && s.current.card) difficultiesSeen.add(s.current.card.difficulty);
   if (s.phase === 'answering' && [s.current.active, s.current.partner].some((p) => p && p.name === 'Cy')) cyPaired = true;
 });
 
-// Everyone thinks alike except Cy, so pairs with Cy create "close calls" for the audience.
-const ANSWERS = { default: ['Pizza', 'dogs', 'red'], Cy: ['tacos', 'cat', 'blue'] };
+// Everyone thinks alike except Cy. "pizza pie" vs "Pizza" is close (goes to a close call);
+// "cat" vs "dogs" is an obvious miss (never voted on, but can be appealed after the reveal).
+const ANSWERS = { default: ['Pizza', 'dogs', 'red'], Cy: ['pizza pie', 'cat', 'blue'] };
 
 function makePlayer(name, code) {
   const sock = io(URL, opts);
@@ -51,9 +55,12 @@ function makePlayer(name, code) {
       if (t.role === 'audience' && s.settings.audienceBets && t.myBet == null) once(k, () => sock.emit('player:bet', { bet: 3 }));
     }
     if (s.phase === 'judging' && t.role === 'audience' && !t.myJudged) {
-      once(k, () => sock.emit('player:judge', { matches: [t.closeCalls[0].q] }));
+      once(`${k}:${t.inAppeal}`, () => sock.emit('player:judge', { matches: [t.closeCalls[0].q] }));
     }
-    if ((s.phase === 'reveal' || s.phase === 'scores') && s.me.vip) once(k, () => setTimeout(() => sock.emit('player:skip'), 150));
+    if (s.phase === 'intro' && s.me.vip) once('intro', () => setTimeout(() => sock.emit('player:skip'), 200));
+    if (s.phase === 'reveal' && t.appealable && t.appealable.length) once(`appeal:${s.turn}`, () => sock.emit('player:appeal', { q: t.appealable[0].q }));
+    if (s.phase === 'reveal' && s.me.vip && (t.revision || !(t.appealable && t.appealable.length))) once(`${k}:${t.revision || 0}:skip`, () => setTimeout(() => sock.emit('player:skip'), 400));
+    if (s.phase === 'scores' && s.me.vip) once(k, () => setTimeout(() => sock.emit('player:skip'), 150));
   });
   bot.join = () => new Promise((res) => sock.emit('player:join', { code, name, token: bot.token }, res));
   return bot;
@@ -102,7 +109,7 @@ host.emit('host:create', { played: alreadyPlayed }, async ({ ok, code }) => {
     console.log('turns:', hostState.turn, '· mind melds:', melds);
     console.log('final ranking:', hostState.ranking.map((p) => `${p.name}=${p.score}`).join(' '));
     console.log('awards:', hostState.awards.map((a) => `${a.icon} ${a.title}: ${a.groups.map((g) => g.map((w) => w.name).join(' & ')).join(', ')}`).join(' | '));
-    const expected = ['lobby', 'choosing', 'spinning', 'voting', 'answering', 'reveal', 'scores', 'final'];
+    const expected = ['lobby', 'intro', 'choosing', 'spinning', 'voting', 'answering', 'reveal', 'scores', 'final'];
     if (cyPaired) expected.push('judging'); // close calls only happen when Cy answers differently
     for (const ph of expected) {
       if (!phasesSeen.has(ph)) fail(`never saw phase ${ph}`);
@@ -113,6 +120,8 @@ host.emit('host:create', { played: alreadyPlayed }, async ({ ok, code }) => {
     if (playedThisGame.some((id) => alreadyPlayed.includes(id))) fail('an already-played card came back while fresh cards remain');
     if (difficultiesSeen.has('medium')) fail('medium card dealt even though all were already played');
     if (!melds) fail('expected at least one Mind Meld');
+    if (cyPaired && !appealSeen) fail('expected at least one appeal to reach the Audience');
+    console.log('appeal reached the Audience: yes');
     if (!hostState.awards.length) fail('no awards');
     console.log('PASS');
     process.exit(0);

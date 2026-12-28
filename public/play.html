@@ -110,14 +110,14 @@
 
     /* Host setup */
     .setup { background: var(--paper); color: var(--ink); border-radius: 14px; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; }
-    .setup .row { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--paper-line); }
+    .setup .row { padding: 11px 16px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--paper-line); }
     .setup .row:last-child { border-bottom: 0; }
     .setup .row > span { font-size: 14px; color: var(--ink-muted); }
     .setup .seg4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
     .setup .seg2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-    .opt { padding: 10px 0; border-radius: 8px; border: 1.5px solid var(--paper-edge); color: var(--ink); font-size: 17px; font-weight: 600; }
+    .opt { padding: 8px 0; border-radius: 8px; border: 1.5px solid var(--paper-edge); color: var(--ink); font-size: 17px; font-weight: 600; }
     .opt.on { background: var(--ink); border-color: var(--ink); color: var(--paper); }
-    .lvlopt { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 8px; border: 1.5px dashed var(--paper-edge); color: var(--ink-muted); font-size: 15px; --pip-on: #B7B1A3; --pip-off: #B7B1A3; }
+    .lvlopt { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-radius: 8px; border: 1.5px dashed var(--paper-edge); color: var(--ink-muted); font-size: 15px; --pip-on: #B7B1A3; --pip-off: #B7B1A3; }
     .lvlopt .pips { font-size: 11px; }
     .lvlopt.on { background: var(--lvl); border: 1.5px solid var(--lvl); color: var(--paper); font-weight: 500; --pip-on: var(--paper); --pip-off: var(--lvl-pip-off); }
     .lvlopt.lvl-easy { --lvl-pip-off: var(--easy-pip); }
@@ -132,6 +132,31 @@
     .switch[aria-checked="true"] { background: var(--ink); }
     .switch[aria-checked="true"]::after { transform: translateX(20px); }
     .label-sm { font-size: 14px; color: var(--on-felt-muted); }
+    .center { text-align: center; }
+    .lead.small { font-size: 13px; }
+    .hn { font-size: 1.2em; color: var(--paper); line-height: 1; }
+    .block { display: flex; flex-direction: column; gap: 8px; }
+    .secondary { width: 100%; padding: 12px; font-size: 16px; }
+    .bar-right { display: flex; align-items: center; gap: 6px; }
+    .menu-btn { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; }
+    .menu-btn svg { width: 20px; height: 20px; }
+    .menu-btn:active { background: var(--felt-dark); }
+    .setup .seg3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .cardbtn .ladderbox { padding: 0 14px; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; line-height: 1.15; white-space: nowrap; }
+    .cardbtn .ladderbox b { font-size: 17px; font-weight: 700; color: var(--lvl); }
+    .cardbtn .ladderbox small { font-size: 11px; color: var(--ink-muted); }
+    .appeal { background: var(--paper); color: var(--ink); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow-sm); }
+    .appeal .q { font-size: 12px; color: var(--ink-muted); }
+    .appeal .pair { font-family: 'Patrick Hand', cursive; font-size: 24px; color: var(--pen); }
+    .appeal .pair i { font-family: 'Lexend', sans-serif; font-style: normal; font-size: 13px; color: var(--ink-muted); margin: 0 8px; }
+    .appeal .btn-paper { background: var(--ink); color: var(--paper); padding: 12px; font-size: 16px; box-shadow: none; }
+    .appeal-result { font-size: 15px; color: var(--on-felt-muted); }
+    .appeal-result.yes { color: var(--paper); font-weight: 600; }
+    .sheet-backdrop { position: fixed; inset: 0; background: rgba(20, 30, 24, 0.55); z-index: 30; }
+    .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; max-width: 480px; margin: 0 auto; background: var(--felt); border-radius: 18px 18px 0 0; padding: 20px 20px calc(20px + env(safe-area-inset-bottom)); box-shadow: 0 -8px 24px rgba(0,0,0,0.3); animation: sheet-up 0.2s ease-out both; }
+    @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
+    .sheet-row { width: 100%; text-align: left; padding: 16px; border-radius: 12px; background: var(--felt-dark); font-size: 17px; font-weight: 500; }
+    .danger { background: var(--amber); }
     .push-down { margin-top: auto; }
   </style>
 </head>
