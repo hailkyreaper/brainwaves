@@ -59,7 +59,7 @@
       ${window.BW.avatar(p, 'big')}
       <div class="seat-info"><span class="hand">${esc(p.name)}</span>
         ${p.vip ? '<span class="badge host">Host</span>'
-    : p.bot ? `<span class="badge">Bot · <button class="x-link" data-act="removeBot" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">remove</button></span>`
+    : p.bot ? `<span class="badge">Bot · ${({ easy: 'Easy', normal: 'Normal', smart: 'Smart' })[state && state.settings.botSkill] || 'Normal'}</span>`
       : '<span class="badge plain">Ready</span>'}</div></div>`;
 
   const store = {
@@ -485,13 +485,12 @@
       const here = s.players.filter((p) => p.connected);
       const humans = here.filter((p) => !p.bot).length;
       const bots = here.length - humans;
-      const slots = Math.max(0, 5 - s.players.length); // seats + the Add a bot button fill 3 rows
+      const slots = Math.max(0, 6 - s.players.length); // fill 3 rows of seats
       document.getElementById('table').innerHTML = `
         <div class="table-head"><h2>Players</h2><span>${humans} player${humans === 1 ? '' : 's'}${bots ? ` · ${bots} bot${bots === 1 ? '' : 's'}` : ''}</span></div>
         <div class="seats">
           ${s.players.map(seat).join('')}
           ${Array.from({ length: slots }, () => '<span class="seat">Open seat</span>').join('')}
-          <button class="btn-dashed" data-act="addBot">+ Add a bot</button>
         </div>`;
       const st = s.settings;
       document.getElementById('tiles').innerHTML = `
@@ -504,7 +503,7 @@
       const enough = s.playerCount >= s.minPlayers;
       document.getElementById('startBtn').disabled = !enough;
       document.getElementById('hint').textContent = !enough
-        ? `You need ${s.minPlayers} players. Add a bot to try it out.`
+        ? `You need ${s.minPlayers} players. The host can add bots from their phone.`
         : s.hostName ? `${s.hostName} is the host and can change settings on their phone` : '';
     },
     voting: (s) => {

@@ -9,6 +9,7 @@ const express = require('express');
 const { Server } = require('socket.io');
 const QRCode = require('qrcode');
 const CARDS = require('./cards');
+const { botAnswer, botBet, BOT_SKILLS } = require('./bot-brains');
 
 // ---------------------------------------------------------------------------
 // Config
@@ -210,6 +211,7 @@ function createRoom(origin) {
       audienceBets: true,
       answerSeconds: 50,
       intro: true,
+      botSkill: 'normal',
     },
     history: new Set(), // card ids played before (remembered by the TV's browser)
     usedThisGame: new Set(),
@@ -261,9 +263,6 @@ function setPhase(room, phase, seconds, onEnd) {
 // Bots: fill out the room for testing. They act on their own after a short "thinking" delay.
 // ---------------------------------------------------------------------------
 const BOT_NAMES = ['Robo Rita', 'Chip', 'Gizmo', 'Sparky', 'Byte', 'Bleep', 'Widget', 'Nova', 'Pixel', 'Cog'];
-const BOT_WORDS = ['pizza', 'dog', 'blue', 'apple', 'car', 'cat', 'red', 'ball', 'book', 'phone', 'sun',
-  'tree', 'water', 'cake', 'shoe', 'hat', 'fish', 'bird', 'star', 'cheese'];
-const BOT_COPY_CHANCE = 0.5; // chance a bot "reads the mind" of a human partner on each question
 
 function addBot(room) {
   if (room.phase !== 'lobby' || room.players.length >= MAX_PLAYERS) return;
@@ -343,8 +342,8 @@ function scheduleBots(room) {
           const partnerAnswers = partner && c.answers[partner.id];
           const waitForHuman = partner && !partner.bot && partner.connected && !partnerAnswers;
           if (waitForHuman && Date.now() - started < 20000) return botLater(room, 1000, tryAnswer);
-          c.answers[b.id] = [0, 1, 2].map((q) => (partnerAnswers && partnerAnswers[q] && Math.random() < BOT_COPY_CHANCE
-            ? partnerAnswers[q] : pickRandom(BOT_WORDS)));
+          const questions = c.hand[c.cardIndex].questions;
+          c.answers[b.id] = questions.map((question, q) => botAnswer(question, room.settings.botSkill, partnerAnswers && partnerAnswers[q]));
           sync(room);
           maybeAllAnswered(room);
         };
@@ -352,7 +351,7 @@ function scheduleBots(room) {
       } else if (room.settings.audienceBets) {
         botLater(room, think(), () => {
           if (c.bets[b.id] !== undefined) return;
-          c.bets[b.id] = Math.floor(Math.random() * 4);
+          c.bets[b.id] = botBet(room.settings.botSkill);
           sync(room);
           maybeAllAnswered(room);
         });
@@ -826,6 +825,7 @@ function changeSetting(room, key, value) {
   if (key === 'audienceBets') s.audienceBets = !!value;
   if (key === 'freshOnly') s.freshOnly = !!value;
   if (key === 'intro') s.intro = !!value;
+  if (key === 'botSkill' && BOT_SKILLS.includes(value)) s.botSkill = value;
   if (key === 'answerSeconds' && ANSWER_CHOICES.includes(Number(value))) s.answerSeconds = Number(value);
   if (key === 'difficulty' && value && DIFFICULTIES.includes(value.name)) {
     const next = { ...s.difficulties, [value.name]: !!value.on };
@@ -871,6 +871,7 @@ function baseView(room) {
   return {
     hostName: host ? host.name : null,
     answerChoices: ANSWER_CHOICES,
+    botSkills: BOT_SKILLS,
     revealStep: REVEAL_STEP,
     code: room.code,
     phase: room.phase,

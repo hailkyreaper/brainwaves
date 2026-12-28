@@ -77,7 +77,10 @@
   let menuError = '';
   let appealReadyAt = 0;
   let appealTimer = null;
-  let leftRoom = false; // ignore late updates right after tapping Leave room
+  let leftRoom = false;
+  let spinLandAt = 0; // when the TV's spinner stops (so phones don't spoil it)
+  const SKILL_LABEL = { easy: 'Easy', normal: 'Normal', smart: 'Smart' };
+  const SKILL_HELP = { easy: 'Random answers, rarely in sync', normal: 'Common answers, sometimes in sync', smart: 'Top answers, often in sync' }; // ignore late updates right after tapping Leave room
 
   // ---------------------------------------------------------------- connection
   function join(code, name, silent) {
@@ -169,6 +172,7 @@
     if (s.phase === 'answering') k += `:${t.myAnswers != null}:${t.myBet}`;
     if (s.phase === 'judging') k += `:${t.myJudged}`;
     if (s.phase === 'reveal') k += `:${t.revision}:${Date.now() >= appealReadyAt}`;
+    if (s.phase === 'spinning') k += `:${Date.now() >= spinLandAt}`;
     return k;
   }
 
@@ -182,6 +186,13 @@
       appealReadyAt = Date.now() + (first ? (0.8 + card.questions.length * s.revealStep + 1.5) * 1000 : 0);
       clearTimeout(appealTimer);
       appealTimer = setTimeout(rerender, Math.max(0, appealReadyAt - Date.now()) + 50);
+    }
+    if (s.phase === 'spinning' && newPhase) {
+      spinLandAt = Date.now() + 4800;
+      setTimeout(() => {
+        rerender();
+        if (state && state.current && state.current.role === 'partner' && navigator.vibrate) navigator.vibrate([80, 60, 80]);
+      }, 4850);
     }
     const key = keyFor(s);
     if (key === screenKey && !force) {
@@ -200,11 +211,14 @@
       || (s.phase === 'answering' && (t.role !== 'audience' || s.settings.audienceBets))
       || (s.phase === 'judging' && t.role === 'audience'));
     if (newPhase && myMove && navigator.vibrate) navigator.vibrate(50);
+    if (newPhase && s.phase === 'voting' && t && t.role === 'partner' && navigator.vibrate) navigator.vibrate([80, 60, 80]);
     tickTimer();
   }
   const rerender = () => state && render(state, state, true);
 
   const wait = (icon, title, sub = '') => `<div class="wait">${icon}<h2>${title}</h2>${sub ? `<p class="lead">${sub}</p>` : ''}</div>`;
+  // "You've been picked" moment: the other player's face, big, with a short line.
+  const picked = (p, title, sub) => `<div class="wait picked">${window.BW.avatar(p, 'xl')}<h2>${title}</h2><p class="lead">${sub}</p></div>`;
   const skipBtn = (s, label) => (s.me.vip ? `<button class="btn-outline secondary push-down" data-act="skip">${label}</button>` : '');
 
   const cardBtn = (s, c, i, attr) => `
@@ -251,11 +265,9 @@
           ${sw(st.audienceBets, 'bets', 'Audience bets', 'Guess how many the pair will match')}
           ${sw(st.freshOnly, 'fresh', 'New cards only', `${s.freshLeft} left`)}
           ${sw(st.intro, 'intro', 'How to play', 'Show the intro before turn 1')}
+          <button class="row link-row" data-act="bots"><span><b>Bots</b><small>${bots ? `${bots} bot${bots === 1 ? '' : 's'} · ${SKILL_LABEL[st.botSkill]}` : 'None'}</small></span>${ICON.chevron}</button>
         </div>
-        <div class="block">
-          <span class="label-sm">${count}</span>
-          <div class="tags">${list.map((p) => tag(p, { icons: true, remove: true })).join('')}<button class="btn-dashed" data-act="addBot">+ Bot</button></div>
-        </div>
+        <p class="label-sm center">${count} in the room</p>
         <button class="btn-paper primary push-down" data-act="start" ${s.playerCount < s.minPlayers ? 'disabled' : ''}>Start game</button>
         ${s.playerCount < s.minPlayers ? `<p class="lead small center">You need ${s.minPlayers} players. Add a bot to try it out.</p>` : ''}
       </div>`;
@@ -285,11 +297,18 @@
       </div>`;
     },
 
-    spinning: (s) => wait(ICON.wheel, 'Spinning for a partner', 'Watch the TV'),
+    spinning: (s) => {
+      const t = s.current;
+      if (Date.now() < spinLandAt) return wait(ICON.wheel, 'Spinning for a partner', 'Watch the TV');
+      if (t.role === 'partner') return picked(t.active, 'The spinner picked you', `You're playing with ${hn(t.active)}. Get ready to match.`);
+      if (t.role === 'active') return picked(t.partner, `${hn(t.partner)} is your partner`, 'Get ready to match.');
+      return picked(t.partner, `${hn(t.partner)} is the partner`, `Playing with ${hn(t.active)}`);
+    },
 
     voting: (s) => {
       const t = s.current;
-      if (t.role !== 'audience') return wait(ICON.ballot, 'The Audience is picking your card', 'Get ready to match');
+      if (t.role === 'partner') return picked(t.active, `${hn(t.active)} picked you`, 'The Audience is choosing your card. Get ready to match.');
+      if (t.role !== 'audience') return picked(t.partner, `You picked ${hn(t.partner)}`, 'The Audience is choosing your card.');
       if (t.myVote != null) return wait(ICON.check, 'Locked in', esc(t.hand[t.myVote].hint));
       return `<div class="screen">
         <h1>Pick their card</h1>
@@ -401,6 +420,18 @@
           <button class="btn-paper primary danger" data-act="leaveNow">Leave room</button>
           <button class="text-btn" data-act="closeMenu">Stay</button>
         </div>`;
+    } else if (menu === 'bots') {
+      const bots = (s.lobbyPlayers || []).filter((p) => p.bot);
+      body = `<div class="stack">
+          <h2>Bots</h2>
+          <p class="lead">Fill empty seats when you don't have enough players.</p>
+          <div class="tags">${bots.map((p) => tag(p, { remove: true })).join('') || '<span class="lead">No bots yet</span>'}</div>
+          <button class="btn-dashed add-bot" data-act="addBot">+ Add a bot</button>
+          <div class="skill"><span class="label-sm">Bot skill</span>
+            <div class="seg3">${s.botSkills.map((k) => seg(s.settings.botSkill === k, 'botSkill', k, SKILL_LABEL[k])).join('')}</div>
+            <small class="lead">${SKILL_HELP[s.settings.botSkill]}</small></div>
+          <button class="btn-paper primary" data-act="closeMenu">Done</button>
+        </div>`;
     } else if (menu === 'face') {
       body = `<div class="stack">
           <h2>Change face</h2>
@@ -509,6 +540,8 @@
       case 'menu': menu = 'open'; menuError = ''; rerender(); break;
       case 'rename': menu = 'rename'; rerender(); break;
       case 'face': menu = 'face'; rerender(); break;
+      case 'bots': menu = 'bots'; rerender(); break;
+      case 'botSkill': socket.emit('player:setting', { key: 'botSkill', value: d.val }); break;
       case 'leave': menu = 'leave'; rerender(); break;
       case 'closeMenu': menu = null; menuError = ''; rerender(); break;
       case 'leaveNow': {
