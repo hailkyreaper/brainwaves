@@ -791,7 +791,10 @@ function playerView(room, p) {
   const order = ranking(room);
   v.rank = order.findIndex((x) => x.id === p.id) + 1;
   v.roundPoints = room.lastPoints[p.id] || 0;
-  if (room.phase === 'lobby') v.bots = room.players.filter((x) => x.bot).map(pub);
+  if (room.phase === 'lobby') {
+    v.bots = room.players.filter((x) => x.bot).map(pub);
+    v.lobbyPlayers = connected(room).map((x) => ({ ...pub(x), vip: !!(vip && vip.id === x.id) }));
+  }
   if (v.current) {
     const t = v.current;
     t.role = p.id === c.activeId ? 'active' : p.id === c.partnerId ? 'partner' : 'audience';
