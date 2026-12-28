@@ -22,7 +22,7 @@ const SECONDS = {
   judge: 30, // audience rules on close calls
   scores: 9,
 };
-const MIN_PLAYERS = 3;
+const MIN_PLAYERS = 2; // the boxed game says 3+, but 2 (or 2 + bots) is handy for testing
 const MAX_PLAYERS = 13;
 const DIFFICULTIES = ['easy', 'medium', 'hard', 'telepathic'];
 // Points for 0 / 1 / 2 / 3 matches, awarded to BOTH partners.
@@ -221,6 +221,7 @@ function createRoom(origin) {
     joinBase,
     joinUrl: `${joinBase}/play?code=${code}`,
     qr: null,
+    botTimers: [],
   };
   rooms.set(code, room);
   QRCode.toDataURL(room.joinUrl, { margin: 1, width: 360, color: { dark: '#1a0b2e', light: '#ffffff' } })
@@ -230,7 +231,8 @@ function createRoom(origin) {
 }
 
 const connected = (room) => room.players.filter((p) => p.connected);
-const vipOf = (room) => connected(room)[0] || null;
+const vipOf = (room) => connected(room).find((p) => !p.bot) || null;
+const humans = (room) => room.players.filter((p) => p.connected && !p.bot);
 const playerById = (room, id) => room.players.find((p) => p.id === id);
 const enabledDifficulties = (room) => DIFFICULTIES.filter((d) => room.settings.difficulties[d]);
 const freshLeft = (room) => CARDS.filter((c) => room.settings.difficulties[c.difficulty] && !room.history.has(c.id)).length;
@@ -245,6 +247,119 @@ function setPhase(room, phase, seconds, onEnd) {
     room.timer = setTimeout(() => { room.timer = null; onEnd(); }, seconds * 1000);
   }
   sync(room);
+  scheduleBots(room);
+}
+
+// ---------------------------------------------------------------------------
+// Bots: fill out the room for testing. They act on their own after a short "thinking" delay.
+// ---------------------------------------------------------------------------
+const BOT_NAMES = ['Robo Rita', 'Chip', 'Gizmo', 'Sparky', 'Byte', 'Bleep', 'Widget', 'Nova', 'Pixel', 'Cog'];
+const BOT_WORDS = ['pizza', 'dog', 'blue', 'apple', 'car', 'cat', 'red', 'ball', 'book', 'phone', 'sun',
+  'tree', 'water', 'cake', 'shoe', 'hat', 'fish', 'bird', 'star', 'cheese'];
+const BOT_COPY_CHANCE = 0.5; // chance a bot "reads the mind" of a human partner on each question
+
+function addBot(room) {
+  if (room.phase !== 'lobby' || room.players.length >= MAX_PLAYERS) return;
+  const taken = new Set(room.players.map((p) => p.name));
+  const name = BOT_NAMES.find((n) => !taken.has(n)) || `Bot ${room.players.length + 1}`;
+  const used = new Set(room.players.map((x) => x.color));
+  room.players.push({
+    id: crypto.randomUUID().slice(0, 8),
+    token: null,
+    bot: true,
+    name,
+    color: COLORS.find((col) => !used.has(col)) || COLORS[room.players.length % COLORS.length],
+    score: 0,
+    stats: freshStats(),
+    meldStreak: 0,
+    connected: true,
+    socketId: null,
+    removeTimer: null,
+  });
+  sync(room);
+}
+
+function removeBot(room, id) {
+  if (room.phase !== 'lobby') return;
+  room.players = room.players.filter((p) => !(p.bot && p.id === id));
+  sync(room);
+}
+
+function botLater(room, ms, fn) {
+  const phase = room.phase;
+  const turn = room.turn;
+  const t = setTimeout(() => {
+    room.botTimers = room.botTimers.filter((x) => x !== t);
+    if (room.phase === phase && room.turn === turn) fn();
+  }, ms);
+  room.botTimers.push(t);
+}
+
+const think = () => 1500 + Math.random() * 2500;
+
+function scheduleBots(room) {
+  (room.botTimers || []).forEach(clearTimeout);
+  room.botTimers = [];
+  const c = room.current;
+  const bots = room.players.filter((p) => p.bot && p.connected);
+  if (!c || !bots.length) return;
+
+  if (room.phase === 'choosing') {
+    const active = playerById(room, c.activeId);
+    if (active && active.bot) {
+      botLater(room, think(), () => {
+        if (Math.random() < 0.5) return chooseCard(room, Math.floor(Math.random() * 3));
+        const others = connected(room).filter((p) => p.id !== active.id);
+        choosePartner(room, pickRandom(others).id);
+      });
+    }
+  }
+
+  if (room.phase === 'voting') {
+    bots.filter((b) => !isPair(c, b.id)).forEach((b) => botLater(room, think(), () => {
+      if (c.votes[b.id] !== undefined) return;
+      c.votes[b.id] = Math.floor(Math.random() * 3);
+      sync(room);
+      maybeAllVoted(room);
+    }));
+  }
+
+  if (room.phase === 'answering') {
+    bots.forEach((b) => {
+      if (isPair(c, b.id)) {
+        // Wait for a human partner to answer (up to ~20s) so the bot can sometimes "read their mind".
+        const started = Date.now();
+        const tryAnswer = () => {
+          if (c.answers[b.id]) return;
+          const partner = playerById(room, b.id === c.activeId ? c.partnerId : c.activeId);
+          const partnerAnswers = partner && c.answers[partner.id];
+          const waitForHuman = partner && !partner.bot && partner.connected && !partnerAnswers;
+          if (waitForHuman && Date.now() - started < 20000) return botLater(room, 1000, tryAnswer);
+          c.answers[b.id] = [0, 1, 2].map((q) => (partnerAnswers && partnerAnswers[q] && Math.random() < BOT_COPY_CHANCE
+            ? partnerAnswers[q] : pickRandom(BOT_WORDS)));
+          sync(room);
+          maybeAllAnswered(room);
+        };
+        botLater(room, think(), tryAnswer);
+      } else if (room.settings.audienceBets) {
+        botLater(room, think(), () => {
+          if (c.bets[b.id] !== undefined) return;
+          c.bets[b.id] = Math.floor(Math.random() * 4);
+          sync(room);
+          maybeAllAnswered(room);
+        });
+      }
+    });
+  }
+
+  if (room.phase === 'judging') {
+    bots.filter((b) => !isPair(c, b.id)).forEach((b) => botLater(room, think(), () => {
+      if (c.judgeVotes[b.id]) return;
+      c.judgeVotes[b.id] = c.closeCalls.filter(() => Math.random() < 0.5);
+      sync(room);
+      maybeAllJudged(room);
+    }));
+  }
 }
 
 // Deal 3 cards, trying to give a mix of difficulties so the choice is a real gamble.
@@ -309,7 +424,7 @@ function startGame(room) {
 
 function nextTurn(room) {
   const here = connected(room);
-  if (here.length < 2) return backToLobby(room);
+  if (here.length < 2 || !humans(room).length) return backToLobby(room);
   // Rotate through players in join order, skipping anyone who has dropped out.
   let active = null;
   for (let i = 0; i < room.players.length && !active; i++) {
@@ -572,7 +687,7 @@ function changeSetting(room, key, value) {
 // ---------------------------------------------------------------------------
 // Views (what each screen is allowed to know)
 // ---------------------------------------------------------------------------
-const pub = (p) => (p ? { id: p.id, name: p.name, color: p.color, score: p.score, connected: p.connected } : null);
+const pub = (p) => (p ? { id: p.id, name: p.name, color: p.color, score: p.score, connected: p.connected, bot: !!p.bot } : null);
 
 function ranking(room) {
   return room.players.slice().sort((a, b) => b.score - a.score).map(pub);
@@ -676,6 +791,7 @@ function playerView(room, p) {
   const order = ranking(room);
   v.rank = order.findIndex((x) => x.id === p.id) + 1;
   v.roundPoints = room.lastPoints[p.id] || 0;
+  if (room.phase === 'lobby') v.bots = room.players.filter((x) => x.bot).map(pub);
   if (v.current) {
     const t = v.current;
     t.role = p.id === c.activeId ? 'active' : p.id === c.partnerId ? 'partner' : 'audience';
@@ -792,6 +908,16 @@ io.on('connection', (socket) => {
   socket.on('host:skip', () => {
     const room = hostRoom(socket);
     if (room) advance(room);
+  });
+
+  socket.on('host:addBot', () => {
+    const room = hostRoom(socket);
+    if (room) addBot(room);
+  });
+
+  socket.on('host:removeBot', (payload) => {
+    const room = hostRoom(socket);
+    if (room && payload) removeBot(room, String(payload.id || ''));
   });
 
   socket.on('host:again', () => {
@@ -912,6 +1038,16 @@ io.on('connection', (socket) => {
     if (room && vipOf(room) === p) advance(room);
   });
 
+  socket.on('player:addBot', () => {
+    const { room, p } = playerCtx(socket);
+    if (room && vipOf(room) === p) addBot(room);
+  });
+
+  socket.on('player:removeBot', (payload) => {
+    const { room, p } = playerCtx(socket);
+    if (room && payload && vipOf(room) === p) removeBot(room, String(payload.id || ''));
+  });
+
   socket.on('player:again', () => {
     const { room, p } = playerCtx(socket);
     if (room && room.phase === 'final' && vipOf(room) === p) backToLobby(room);
@@ -946,9 +1082,10 @@ io.on('connection', (socket) => {
 setInterval(() => {
   const now = Date.now();
   for (const [code, room] of rooms) {
-    if (room.hostSocketId || connected(room).length) room.touched = now;
+    if (room.hostSocketId || humans(room).length) room.touched = now;
     else if (now - room.touched > 30 * 60 * 1000) {
       clearTimeout(room.timer);
+      (room.botTimers || []).forEach(clearTimeout);
       rooms.delete(code);
     }
   }

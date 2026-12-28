@@ -182,6 +182,8 @@
     if (key === 'audienceBets' || key === 'freshOnly') socket.emit('host:setting', { key, value: raw === 'on' });
     if (key === 'difficulty') socket.emit('host:setting', { key, value: { name: raw, on: !state.settings.difficulties[raw] } });
     if (key === 'reset') { played.clear(); socket.emit('host:resetHistory'); }
+    if (key === 'addBot') socket.emit('host:addBot');
+    if (key === 'removeBot') socket.emit('host:removeBot', { id: raw });
   });
 
   document.addEventListener('keydown', (e) => {
@@ -463,8 +465,9 @@
       const qr = document.getElementById('qr');
       if (qr && s.qr && !qr.firstChild) qr.innerHTML = `<img alt="QR code to join" src="${s.qr}">`;
       const list = s.players.map((p) => `
-        <div class="pchip ${p.connected ? '' : 'away'}">${avatar(p)}<span class="nm">${esc(p.name)}</span>${p.vip ? '<span title="VIP">👑</span>' : ''}</div>`);
-      for (let i = s.players.length; i < 6; i++) list.push('<div class="empty-slot"></div>');
+        <div class="pchip ${p.connected ? '' : 'away'}">${avatar(p)}<span class="nm">${p.bot ? '🤖 ' : ''}${esc(p.name)}</span>${p.vip ? '<span title="VIP">👑</span>' : ''}${p.bot ? `<button class="bot-x" data-set="removeBot:${esc(p.id)}" title="Remove bot">✕</button>` : ''}</div>`);
+      list.push('<button class="add-bot" data-set="addBot:1">＋ Add bot</button>');
+      for (let i = s.players.length + 1; i < 6; i++) list.push('<div class="empty-slot"></div>');
       document.getElementById('players').innerHTML = list.join('');
       document.getElementById('count').textContent = `(${s.playerCount})`;
       const st = s.settings;

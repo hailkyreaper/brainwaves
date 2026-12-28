@@ -40,7 +40,7 @@ A couch party game about reading each other's minds. The TV is the game board, a
 **Lobby options** (on the TV or the VIP's phone): target score, which difficulties are in the deck, audience bets on or off, and **Fresh cards only**.
 Fresh cards only means the TV's browser remembers every card you've played, so they don't come back on later game nights. Use **↺ Reset** on the TV to start over.
 
-Needs 3 to 13 players. Phones can lock or refresh mid-game, and they rejoin automatically.
+Plays best with 3 to 13 players, but 2 works. With only 2 players, the card is picked randomly and there's no audience. **Testing with fewer people?** Press **＋ Add bot** in the lobby (on the TV or the VIP's phone). Bots take turns, vote, bet, judge and answer, and they sometimes "read the mind" of a human partner so you can see matches. Phones can lock or refresh mid-game, and they rejoin automatically.
 
 ## Customize
 
@@ -54,4 +54,5 @@ Needs 3 to 13 players. Phones can lock or refresh mid-game, and they rejoin auto
 $env:PORT=3999; node server.js
 # in another terminal
 $env:PORT=3999; node test/simulate.js
+$env:PORT=3999; node test/bots.js     # bots + 2-player games
 ```

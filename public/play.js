@@ -116,7 +116,7 @@
   function keyFor(s) {
     const t = s.current;
     let k = `${s.code}:${s.phase}:${s.turn}`;
-    if (s.phase === 'lobby') k += `:${s.playerCount}:${s.me.vip}:${s.me.name}:${JSON.stringify(s.settings)}:${s.freshLeft}`;
+    if (s.phase === 'lobby') k += `:${(s.bots || []).length}:${s.playerCount}:${s.me.vip}:${s.me.name}:${JSON.stringify(s.settings)}:${s.freshLeft}`;
     if (s.phase === 'choosing') k += `:${chooseStep}:${(t.partnerOptions || []).length}`;
     if (s.phase === 'voting') k += `:${t.myVote}`;
     if (s.phase === 'answering') k += `:${t.myAnswers != null}:${t.myBet}`;
@@ -181,6 +181,8 @@
               <div class="seg-row"><span class="muted">Audience bets</span> ${seg(st.audienceBets, 'audienceBets:on', 'On')}${seg(!st.audienceBets, 'audienceBets:off', 'Off')}</div>
               <div class="seg-row"><span class="muted">Fresh cards only</span> ${seg(st.freshOnly, 'freshOnly:on', 'On')}${seg(!st.freshOnly, 'freshOnly:off', 'Off')}</div>
               <p class="muted" style="font-size:14px">${s.freshLeft} unplayed cards with these settings</p>
+              <div class="seg-row"><button class="seg" data-set="addBot:1">＋ Add bot</button>
+                ${(s.bots || []).map((b) => `<button class="seg" data-set="removeBot:${esc(b.id)}">🤖 ${esc(b.name)} ✕</button>`).join('')}</div>
               <button class="big-btn" id="startBtn" ${s.playerCount < s.minPlayers ? 'disabled' : ''}>Everybody's in!</button>
               ${s.playerCount < s.minPlayers ? `<p class="muted" style="font-size:15px">Need ${s.minPlayers}+ players</p>` : ''}</div>`
           : `<p class="muted">First to ${st.target} points wins.</p>
@@ -361,6 +363,8 @@
         if (key === 'target') socket.emit('player:setting', { key, value: Number(raw) });
         if (key === 'audienceBets' || key === 'freshOnly') socket.emit('player:setting', { key, value: raw === 'on' });
         if (key === 'difficulty') socket.emit('player:setting', { key, value: { name: raw, on: !s.settings.difficulties[raw] } });
+        if (key === 'addBot') socket.emit('player:addBot');
+        if (key === 'removeBot') socket.emit('player:removeBot', { id: raw });
       };
     });
 
