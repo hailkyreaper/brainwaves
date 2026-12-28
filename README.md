@@ -40,6 +40,8 @@ A couch party game about reading each other's minds. The TV is the game board, a
 **Game setup** (on the host's phone): points to win, time to answer (30, 50 or 75 seconds), card levels, audience bets, **New cards only**, and the **How to play** intro, which shows before turn 1 of the first game.
 Fresh cards only means the TV's browser remembers every card you've played, so they don't come back on later game nights. Use **↺ Reset** on the TV to start over.
 
+Everyone picks a drawn face when they join (change it any time from the ⋯ menu on your phone), and each player gets their own colour.
+
 Plays best with 3 to 13 players, but 2 works. With only 2 players, the card is picked randomly and there's no audience. **Testing with fewer people?** Press **＋ Add bot** in the lobby (on the TV or the VIP's phone). Bots take turns, vote, bet, judge and answer, and they sometimes "read the mind" of a human partner so you can see matches. Phones can lock or refresh mid-game, and they rejoin automatically.
 
 ## Customize

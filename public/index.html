@@ -264,6 +264,95 @@
     .replay, .replay * { animation-delay: 0s !important; }
     .judged { font-size: 0.75rem; color: var(--amber); text-align: center; margin-top: 0.2rem; }
 
+    /* ---- Midnight theme overrides ---- */
+    .brand { font-size: 2rem; }
+    .title-screen .logo .logo-word { color: var(--paper); }
+
+    /* Ring timer */
+    .timer { position: relative; width: 5.4rem; height: 5.4rem; display: grid; place-items: center; }
+    .timer svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .t-track { fill: var(--glass); stroke: var(--glass-line); stroke-width: 6; }
+    .t-ring { fill: none; stroke: var(--amber); stroke-width: 6; stroke-linecap: round; transition: stroke-dasharray 0.25s linear; }
+    .timer .secs { position: relative; min-width: 0; text-align: center; font-size: 1.9rem; font-weight: 900; color: var(--paper); }
+    .timer.low .t-ring { stroke: #EF7A5F; }
+    .timer.low .secs { color: #F4A08A; }
+
+    /* Panels: glass */
+    .joincard { background: var(--glass); border: 1px solid var(--glass-line); color: var(--paper); box-shadow: none; }
+    .joincard .lbl, .joincard .url { color: var(--on-felt-muted); }
+    .joincard .qr { background: var(--paper); border-radius: 1rem; padding: 0.6rem; width: 13rem; height: 13rem; }
+    .table { background: var(--glass); border: 1px solid var(--glass-line); }
+    .tile { background: var(--glass); border: 1px solid var(--glass-line); }
+
+    /* Lobby seats */
+    .seats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .seat-card { display: flex; align-items: center; gap: 0.9rem; padding: 0.6rem; border-radius: 1rem; background: color-mix(in srgb, var(--pc) 14%, transparent); border: 1.5px solid color-mix(in srgb, var(--pc) 60%, transparent); min-width: 0; animation: appear 0.4s both; }
+    .seat-card.away { opacity: 0.45; }
+    .seat-info { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+    .seat-info .hand { font-size: 1.3rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .badge { align-self: flex-start; font-size: 0.8rem; font-weight: 800; color: var(--on-felt-muted); }
+    .badge.host { color: var(--ink); background: var(--amber); border-radius: 0.4rem; padding: 0.05rem 0.5rem; }
+    .x-link { color: var(--on-felt-muted); text-decoration: underline; font-size: inherit; padding: 0; }
+    .seat { min-height: 4.6rem; border-color: var(--line); color: var(--dashed); border-radius: 1rem; }
+    .seats .btn-dashed { min-height: 4.6rem; border-radius: 1rem; }
+    .av.big { --s: 3.6rem; }
+    .av.huge { --s: 7rem; border-width: 0.25rem; }
+
+    /* Tags with faces */
+    .strip .tag { padding: 0.3rem 0.9rem 0.3rem 0.3rem; }
+    .strip .tag .hand { font-size: 1.15rem; }
+    .big-tag { padding: 0.35rem 1rem 0.35rem 0.35rem; }
+    .big-tag .av { --s: 3rem; }
+    .big-tag .hand { font-size: 1.4rem; }
+    .tags > .tag { padding: 0.25rem 0.8rem 0.25rem 0.25rem; }
+    .tags > .tag .hand { font-size: 1.05rem; }
+    .tag.done { box-shadow: 0 0 0 0.18rem var(--good); }
+    .brow .tag { padding: 0.25rem 0.9rem 0.25rem 0.25rem; }
+    .brow .tag .hand { font-size: 1.2rem; }
+    .brow .bar i { background: var(--amber); }
+    .runners .tag { padding: 0.25rem 0.9rem 0.25rem 0.25rem; }
+    .runners .tag .hand { font-size: 1.15rem; }
+    .runners .tag .place { color: var(--on-felt-muted); }
+    .bets .tag { padding: 0.2rem 0.7rem 0.2rem 0.2rem; }
+    .bets .tag .hand { font-size: 0.95rem; }
+    .bets .tag.won { background: color-mix(in srgb, var(--pc) 35%, transparent); color: var(--paper); }
+
+    /* Card face: numbered cream rows */
+    .face { border-radius: 1.2rem; background: var(--glass); border: 1px solid var(--glass-line); padding: 0.6rem; box-shadow: none; }
+    .face .band { border-radius: 0.8rem 0.8rem 0 0; }
+    .face ol { background: var(--paper); border-radius: 0 0 0.8rem 0.8rem; padding: 0.9rem 0.9rem 0.9rem 3.2rem; gap: 0.6rem; }
+    .face li { background: #fff; border: 1px solid var(--paper-line); border-radius: 0.7rem; padding: 0.7rem 1rem; font-size: 1.75rem; font-weight: 800; color: var(--ink); }
+    .face li::marker { color: #B8AE98; font-size: 1.3rem; }
+
+    /* Reveal */
+    .rv .note { font-size: 1.6rem; padding: 0.55rem 1.1rem; }
+    .rv .verdict { width: 2.8rem; height: 2.8rem; }
+    .rv .verdict svg { width: 1.4rem; height: 1.4rem; }
+    .rv-q { color: var(--on-felt-muted); font-weight: 800; }
+    .rv-sum { width: auto; column-gap: 0; border-radius: 1.1rem; overflow: hidden; border: 1px solid var(--glass-line); background: var(--glass); align-self: center; }
+    .rv-sum .gain { padding: 0.6rem 1.6rem; background: color-mix(in srgb, var(--pc) 18%, transparent); color: color-mix(in srgb, var(--pc) 55%, #ffffff); font-size: 2rem; font-weight: 900; justify-self: stretch !important; text-align: center !important; }
+    .rv-sum .gain.zero { color: var(--on-felt-muted); }
+    .rv-sum .count { padding: 0.6rem 2rem; }
+    .rv-sum .count b { font-size: 2rem; font-weight: 900; }
+    .rv-sum .count span { font-size: 0.9rem; margin-top: 0.2rem; }
+
+    /* Cards (face down) */
+    .pcard { background: var(--paper); }
+    .pcard .hint { font-weight: 900; }
+    .wheel { border-color: var(--paper); }
+    .wheel::after { background: var(--felt); }
+    .wlabel span { font-family: 'Nunito', sans-serif; font-weight: 900; font-size: 1.2rem; text-transform: uppercase; color: #142036; }
+    .winner .big { font-size: 4rem; }
+
+    .step { background: var(--paper); }
+    .table { overflow: hidden; }
+    .tag .av svg, .seat-card .av svg { width: 100%; height: 100%; }
+    .lvl-chips { display: grid; grid-template-columns: repeat(2, max-content); gap: 0.3rem 0.35rem; }
+    .tile b { font-size: 1.8rem; }
+    .tiles { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+    .tile.wide { grid-column: span 3; }
+    .lvl-chip.off { border-color: var(--line); color: var(--dashed); --pip-on: var(--dashed); --pip-off: var(--dashed); }
+
     .corner { position: fixed; right: 2rem; bottom: 1.5rem; font-size: 0.95rem; padding: 0.5rem 1rem; }
     .toast { position: fixed; left: 50%; top: 1rem; transform: translateX(-50%); background: var(--amber); color: var(--ink); padding: 0.5rem 1.25rem; border-radius: 0.5rem; font-weight: 600; font-size: 1rem; z-index: 5; }
   </style>
@@ -271,6 +360,7 @@
 <body>
   <div id="app"></div>
   <script src="/socket.io/socket.io.js"></script>
+  <script src="/faces.js"></script>
   <script src="/host.js"></script>
 </body>
 </html>

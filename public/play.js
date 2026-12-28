@@ -39,10 +39,14 @@
   };
 
   const tag = (p, opts = {}) => {
-    const icon = opts.icons && p.vip ? ICON.crown : opts.icons && p.bot ? ICON.bot : '';
+    const badge = opts.icons && p.vip ? '<span class="mini-badge">Host</span>' : '';
     const x = opts.remove && p.bot ? `<button class="x" data-act="removeBot" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">✕</button>` : '';
-    return `<span class="tag ${p.bot ? 'bot' : ''}">${icon}<span class="hand">${esc(p.name)}</span>${x}</span>`;
+    return `<span class="tag ${p.bot ? 'bot' : ''}" style="--pc:${esc(p.color)}">${window.BW.avatar(p)}<span class="hand">${esc(p.name)}</span>${badge}${x}</span>`;
   };
+  const LOGO = (size) => `<span class="logo" style="font-size:${size}"><span class="logo-word">Brainwaves</span><svg viewBox="0 0 240 22" style="width:4.4em;height:0.4em" aria-hidden="true"><path d="M6 12 C 26 2, 40 2, 60 12 S 94 22, 114 12 S 148 2, 168 12 S 202 22, 234 10" stroke="#F2B34C" stroke-width="5" fill="none" stroke-linecap="round"/></svg></span>`;
+  const faceGrid = (selected) => `<div class="face-grid">${window.BW.FACE_IDS.map((f) => `
+      <button type="button" class="face-pick ${f === selected ? 'on' : ''}" data-face="${f}" aria-pressed="${f === selected}" aria-label="${f}">${window.BW.faceSvg(f)}</button>`).join('')}</div>`;
+  let chosenFace = null; // set from localStorage below
 
   // Player identity is per-tab (sessionStorage) so several tabs on one computer can be
   // separate players while testing. It still survives refreshes and phones locking.
@@ -52,6 +56,7 @@
   });
   const ss = store(() => sessionStorage);
   const ls = store(() => localStorage);
+  chosenFace = ls.get('bw-face');
   const newToken = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
   let token = ss.get('bw-token');
@@ -77,7 +82,7 @@
   // ---------------------------------------------------------------- connection
   function join(code, name, silent) {
     leftRoom = false;
-    socket.emit('player:join', { code, name, token }, (res) => {
+    socket.emit('player:join', { code, name, token, face: chosenFace }, (res) => {
       if (res && res.ok) {
         session = { code: res.code, name: res.name };
         ss.set('bw-session', JSON.stringify(session));
@@ -110,7 +115,8 @@
     state = null;
     app.innerHTML = `
       <form class="screen" id="joinForm" autocomplete="off" style="justify-content:center;gap:18px">
-        <span class="hand" style="font-size:52px;color:var(--paper);text-align:center;line-height:1">Brainwaves</span>
+        <div style="display:flex;justify-content:center">${LOGO('52px')}</div>
+        <div class="field"><label>Pick your face</label>${faceGrid(chosenFace)}</div>
         <div class="field"><label for="code">Room code</label>
           <input id="code" class="code" maxlength="4" autocapitalize="characters" spellcheck="false" value="${esc(code)}" placeholder="ABCD"></div>
         <div class="field"><label for="name">Your name</label>
@@ -121,6 +127,13 @@
     const codeEl = document.getElementById('code');
     const nameEl = document.getElementById('name');
     (code ? nameEl : codeEl).focus();
+    app.querySelectorAll('[data-face]').forEach((b) => {
+      b.onclick = () => {
+        chosenFace = b.dataset.face;
+        ls.set('bw-face', chosenFace);
+        app.querySelectorAll('[data-face]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+      };
+    });
     document.getElementById('joinForm').onsubmit = (e) => {
       e.preventDefault();
       const c = codeEl.value.trim().toUpperCase();
@@ -138,7 +151,7 @@
   function header(s) {
     const timed = s.endsAt && TIMED.includes(s.phase);
     return `<div class="bar">
-        <span class="tag me">${s.me.vip ? ICON.crown : ''}<span class="hand">${esc(s.me.name)}</span></span>
+        <span class="tag me" style="--pc:${esc(s.me.color)}">${window.BW.avatar(s.me)}<span class="hand">${esc(s.me.name)}</span></span>
         <span class="bar-right">
           <span class="score"><b>${fmt(s.me.score)}</b><span>/ ${s.settings.target}</span></span>
           <button class="menu-btn" data-act="menu" aria-label="Menu">${ICON.dots}</button>
@@ -149,7 +162,7 @@
 
   function keyFor(s) {
     const t = s.current;
-    let k = `${s.code}:${s.phase}:${s.turn}:${s.me.vip}:${s.me.name}:${menu}:${menuError}`;
+    let k = `${s.code}:${s.phase}:${s.turn}:${s.me.vip}:${s.me.name}:${s.me.face}:${menu}:${menuError}`;
     if (s.phase === 'lobby') k += `:${JSON.stringify(s.lobbyPlayers || [])}:${JSON.stringify(s.settings)}:${s.freshLeft}`;
     if (s.phase === 'choosing') k += `:${partnerMode}:${(t.partnerOptions || []).length}`;
     if (s.phase === 'voting') k += `:${t.myVote}`;
@@ -259,7 +272,7 @@
         return `<div class="screen">
           <h1>Pick a partner</h1>
           <p class="lead">The Audience picks your card</p>
-          <div class="stack">${t.partnerOptions.map((p) => `<button class="pbtn" data-partner="${esc(p.id)}"><span class="hand">${esc(p.name)}</span>${ICON.chevron}</button>`).join('')}</div>
+          <div class="stack">${t.partnerOptions.map((p) => `<button class="pbtn" data-partner="${esc(p.id)}" style="--pc:${esc(p.color)}"><span class="pbtn-who">${window.BW.avatar(p)}<span class="hand">${esc(p.name)}</span></span>${ICON.chevron}</button>`).join('')}</div>
           <button class="text-btn" data-act="back">Back to cards</button>
         </div>`;
       }
@@ -388,8 +401,15 @@
           <button class="btn-paper primary danger" data-act="leaveNow">Leave room</button>
           <button class="text-btn" data-act="closeMenu">Stay</button>
         </div>`;
+    } else if (menu === 'face') {
+      body = `<div class="stack">
+          <h2>Change face</h2>
+          ${faceGrid(s.me.face)}
+          <button class="text-btn" data-act="closeMenu">Done</button>
+        </div>`;
     } else {
       body = `<div class="stack">
+          <button class="sheet-row" data-act="face">Change face</button>
           <button class="sheet-row" data-act="rename">Edit name</button>
           <button class="sheet-row" data-act="leave">Leave room</button>
           <button class="text-btn" data-act="closeMenu">Close</button>
@@ -457,6 +477,12 @@
     if (d.partner !== undefined) return socket.emit('player:choose', { mode: 'partner', partnerId: d.partner });
     if (d.vote !== undefined) return socket.emit('player:vote', { cardIndex: Number(d.vote) });
     if (d.bet !== undefined) return socket.emit('player:bet', { bet: Number(d.bet) });
+    if (d.face !== undefined) {
+      chosenFace = d.face;
+      ls.set('bw-face', d.face);
+      socket.emit('player:face', { face: d.face });
+      return;
+    }
     if (d.appeal !== undefined) { el.disabled = true; return socket.emit('player:appeal', { q: Number(d.appeal) }); }
     if (d.q !== undefined) {
       const q = Number(d.q);
@@ -482,6 +508,7 @@
       case 'intro': socket.emit('player:setting', { key: 'intro', value: !s.settings.intro }); break;
       case 'menu': menu = 'open'; menuError = ''; rerender(); break;
       case 'rename': menu = 'rename'; rerender(); break;
+      case 'face': menu = 'face'; rerender(); break;
       case 'leave': menu = 'leave'; rerender(); break;
       case 'closeMenu': menu = null; menuError = ''; rerender(); break;
       case 'leaveNow': {

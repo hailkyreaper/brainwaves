@@ -1,48 +1,63 @@
-@import url('https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&family=Patrick+Hand&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@500;600;700;800;900&family=Patrick+Hand&display=swap');
 
-/* Brainwaves "Tabletop" look: felt table, paper cards, handwritten names and answers. */
+/* Brainwaves "Midnight" look: deep navy, cream question rows, each player in their own colour
+ * with a framed drawn face. (Variable names are kept from the earlier felt theme so every
+ * screen picks up the new colours.) */
 :root {
-  --felt: #3D5547;
-  --felt-dark: #34493D;
-  --felt-deep: #2B3D32;
-  --line: #5E7568;
-  --dashed: #8FA597;
-  --on-felt: #ECE9DF;
-  --on-felt-muted: #C3CEC4;
-  --paper: #F2EEE4;
-  --paper-2: #E4DFD2;
-  --paper-line: #DDD7C9;
-  --paper-edge: #CFC8B8;
-  --ink: #2C2B28;
-  --ink-muted: #6B675E;
-  --pen: #26324A;
-  --amber: #E2B35B;
-  --good: #2F6B49;
-  --shadow: 0 0.6em 1.4em rgba(20, 30, 24, 0.35);
-  --shadow-sm: 0 0.25em 0.7em rgba(20, 30, 24, 0.28);
+  --felt: #16233F;          /* main background */
+  --felt-dark: #1F2F52;     /* raised panels and tiles */
+  --felt-deep: #0F1A33;
+  --line: #3A4D78;
+  --dashed: #5C74A6;
+  --on-felt: #F4EFE3;
+  --on-felt-muted: #A5B4D2;
+  --paper: #F4EFE3;         /* cream rows and cards */
+  --paper-2: #E7E1D3;
+  --paper-line: #DDD6C6;
+  --paper-edge: #CFC7B5;
+  --ink: #1B2333;
+  --ink-muted: #6B6759;
+  --pen: #1B2333;
+  --amber: #F2B34C;         /* timer + highlights */
+  --good: #3E9E5C;
+  --bad: #D9534F;
+  --glass: rgba(255, 255, 255, 0.05);
+  --glass-line: rgba(160, 190, 240, 0.22);
+  --shadow: 0 0.6em 1.6em rgba(4, 10, 24, 0.45);
+  --shadow-sm: 0 0.25em 0.8em rgba(4, 10, 24, 0.35);
 
   /* Difficulty code: colour + pip count, used everywhere. */
-  --easy: #2F6B49;        --easy-pip: #9CC3AA;        --easy-bright: #4E9A6C;
-  --medium: #2D5E8A;      --medium-pip: #9DB8D2;      --medium-bright: #4A86BC;
-  --hard: #67468F;        --hard-pip: #B9A6D3;        --hard-bright: #9273BC;
-  --telepathic: #A23E6E;  --telepathic-pip: #D9A3BE;  --telepathic-bright: #C2668F;
+  --easy: #3FA37E;        --easy-pip: #A8D8C2;        --easy-bright: #3FA37E;
+  --medium: #3F86D6;      --medium-pip: #A9C8EE;      --medium-bright: #3F86D6;
+  --hard: #7E5BD0;        --hard-pip: #C9B8EE;        --hard-bright: #7E5BD0;
+  --telepathic: #C24F82;  --telepathic-pip: #EAB0C9;  --telepathic-bright: #C24F82;
 }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body {
-  font-family: 'Lexend', system-ui, sans-serif;
-  background: var(--felt);
+  font-family: 'Nunito', system-ui, sans-serif;
+  font-weight: 600;
+  background: radial-gradient(ellipse at 50% 25%, #22325A 0%, #16233F 55%, #0C1428 100%) fixed;
+  background-color: var(--felt);
   color: var(--on-felt);
   -webkit-font-smoothing: antialiased;
 }
 h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { font-weight: 900; }
 
-.hand { font-family: 'Patrick Hand', 'Comic Sans MS', cursive; font-weight: 400; }
+/* Player names: bold capitals, like the mockups. */
+.hand { font-family: 'Nunito', sans-serif; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em; }
 .muted { color: var(--on-felt-muted); }
+
+/* Logo: handwritten name with one wave underline */
+.logo { display: inline-flex; flex-direction: column; align-items: flex-start; line-height: 1; color: var(--paper); }
+.logo-word { font-family: 'Patrick Hand', cursive; font-weight: 400; }
+.logo svg { display: block; }
 
 button {
   font-family: inherit;
+  font-weight: 800;
   cursor: pointer;
   color: inherit;
   border: 0;
@@ -52,76 +67,91 @@ button {
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 :focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
 
-/* Paper button (primary) and outline button (secondary) */
 .btn-paper {
   background: var(--paper);
   color: var(--ink);
-  font-weight: 600;
-  border-radius: 0.75em;
-  box-shadow: var(--shadow-sm);
+  font-weight: 900;
+  border-radius: 0.8em;
+  box-shadow: var(--shadow-sm), 0 0 0 3px rgba(242, 179, 76, 0.3);
   transition: transform 0.08s;
 }
 .btn-paper:active:not(:disabled) { transform: translateY(2px); }
 .btn-outline {
-  border: 1.5px solid var(--paper);
+  border: 1.5px solid var(--glass-line);
+  background: var(--glass);
   color: var(--paper);
-  border-radius: 0.75em;
-  font-weight: 600;
+  border-radius: 0.8em;
+  font-weight: 800;
 }
 .btn-dashed {
-  border: 1.5px dashed var(--dashed);
+  border: 2px dashed var(--dashed);
   color: var(--paper);
-  border-radius: 0.6em;
+  border-radius: 0.8em;
+  font-weight: 800;
 }
 
-/* Name tag: a little paper label with a handwritten name */
+/* Framed drawn face, tinted with the player's colour (--pc) */
+.av {
+  display: inline-grid; place-items: center; flex: none;
+  width: var(--s, 2.4em); height: var(--s, 2.4em);
+  border-radius: 26%; overflow: hidden;
+  background: color-mix(in srgb, var(--pc, #5AB8F0) 30%, #F4EFE3);
+  border: 0.14em solid var(--pc, #5AB8F0);
+  box-shadow: 0 0 0.8em color-mix(in srgb, var(--pc, #5AB8F0) 45%, transparent);
+}
+.av svg { width: 100%; height: 100%; display: block; }
+
+/* Name tag: player-coloured pill with face + name */
 .tag {
   display: inline-flex;
   align-items: center;
-  gap: 0.4em;
-  background: var(--paper);
-  color: var(--ink);
-  border-radius: 0.5em;
+  gap: 0.5em;
+  background: color-mix(in srgb, var(--pc, #5C74A6) 16%, transparent);
+  border: 1.5px solid color-mix(in srgb, var(--pc, #5C74A6) 65%, transparent);
+  color: var(--on-felt);
+  border-radius: 0.8em;
   white-space: nowrap;
 }
-.tag.bot { background: var(--paper-2); }
+.tag .av { --s: 1.9em; border-width: 0.1em; }
 .tag.away { opacity: 0.45; }
 .tag .hand { line-height: 1; }
-.tag .num { font-weight: 700; font-family: 'Lexend', sans-serif; }
+.tag .num { font-weight: 900; }
 
 /* Difficulty pips */
 .pips { display: inline-flex; gap: 0.3em; align-items: center; }
 .pips.col { flex-direction: column; }
 .pip { width: 0.6em; height: 0.6em; border-radius: 50%; border: 0.12em solid var(--pip-off, #ccc); }
-.pip.on { background: var(--pip-on, var(--paper)); border-color: var(--pip-on, var(--paper)); }
+.pip.on { background: var(--pip-on, #fff); border-color: var(--pip-on, #fff); }
 
 .lvl-easy { --lvl: var(--easy); --pip-off: var(--easy-pip); --lvl-bright: var(--easy-bright); }
 .lvl-medium { --lvl: var(--medium); --pip-off: var(--medium-pip); --lvl-bright: var(--medium-bright); }
 .lvl-hard { --lvl: var(--hard); --pip-off: var(--hard-pip); --lvl-bright: var(--hard-bright); }
 .lvl-telepathic { --lvl: var(--telepathic); --pip-off: var(--telepathic-pip); --lvl-bright: var(--telepathic-bright); }
 
-/* Notepad sheet for answers */
+/* Answer box, tinted with the player who wrote it (--pc) */
 .note {
-  background: var(--paper);
-  color: var(--pen);
-  border-radius: 0.5em;
-  box-shadow: var(--shadow-sm);
-  font-family: 'Patrick Hand', cursive;
+  background: color-mix(in srgb, var(--pc, #ffffff) 22%, #F4EFE3);
+  border: 2px solid var(--pc, #CFC7B5);
+  color: var(--ink);
+  border-radius: 0.6em;
+  font-family: 'Nunito', sans-serif;
+  font-weight: 800;
   overflow-wrap: anywhere;
 }
-.note.dim { background: var(--paper-2); color: #5F5B52; box-shadow: none; }
-.note.empty { color: var(--ink-muted); font-style: italic; }
+.note.dim { background: var(--paper-2); border-color: transparent; color: #6D6656; box-shadow: none; }
+.note.empty { color: var(--ink-muted); font-style: italic; font-weight: 600; }
 
-/* Verdict circles */
+/* Verdicts */
 .verdict { border-radius: 50%; display: grid; place-items: center; flex: none; }
 .verdict.yes { background: var(--good); }
-.verdict.no { background: var(--felt-dark); border: 2px solid var(--dashed); }
-.verdict.maybe { background: var(--felt-dark); border: 2px dashed var(--amber); color: var(--amber); font-weight: 700; }
+.verdict.no { background: var(--bad); }
+.verdict.no svg path { stroke: #fff; }
+.verdict.maybe { background: transparent; border: 2px dashed var(--amber); color: var(--amber); font-weight: 900; }
 
 .offline-banner {
   position: fixed; top: 0; left: 0; right: 0; z-index: 20;
   background: var(--amber); color: var(--ink); text-align: center;
-  padding: 6px; font-weight: 600; font-size: 14px;
+  padding: 6px; font-weight: 800; font-size: 14px;
 }
 
 @keyframes appear { from { opacity: 0; transform: translateY(0.4em); } to { opacity: 1; transform: none; } }

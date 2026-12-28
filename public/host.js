@@ -10,7 +10,8 @@
   const STORE_KEY = 'bw-host-code';
   const PLAYED_KEY = 'bw-played-cards'; // card ids played on this TV, across game nights
   const SPIN_MS = 4600;
-  const CIRC = 2 * Math.PI * 19; // kitchen-timer slice circumference
+  const RING = 2 * Math.PI * 38; // ring-timer circumference
+  const LOGO = (size) => `<span class="logo" style="font-size:${size}"><span class="logo-word">Brainwaves</span><svg viewBox="0 0 240 22" style="width:4.4em;height:0.4em" aria-hidden="true"><path d="M6 12 C 26 2, 40 2, 60 12 S 94 22, 114 12 S 148 2, 168 12 S 202 22, 234 10" stroke="#F2B34C" stroke-width="5" fill="none" stroke-linecap="round"/></svg></span>`;
 
   const LV = {
     easy: { name: 'Easy', n: 1 },
@@ -50,11 +51,16 @@
 
   const tag = (p, opts = {}) => {
     const cls = ['tag', p.bot ? 'bot' : '', opts.cls || '', p.connected === false ? 'away' : ''].join(' ');
-    const icon = opts.icons && p.vip ? ICON.crown : opts.icons && p.bot ? ICON.bot : '';
     const num = opts.num !== undefined ? `<span class="num">${opts.num}</span>` : '';
-    const x = opts.remove && p.bot ? `<button class="x" data-act="removeBot" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">✕</button>` : '';
-    return `<span class="${cls}">${icon}<span class="hand">${esc(p.name)}</span>${num}${x}</span>`;
+    return `<span class="${cls}" style="--pc:${esc(p.color)}">${window.BW.avatar(p)}<span class="hand">${esc(p.name)}</span>${num}</span>`;
   };
+  // Lobby seat: big framed face, name, and Host / Bot / Ready.
+  const seat = (p) => `<div class="seat-card ${p.connected === false ? 'away' : ''}" style="--pc:${esc(p.color)}">
+      ${window.BW.avatar(p, 'big')}
+      <div class="seat-info"><span class="hand">${esc(p.name)}</span>
+        ${p.vip ? '<span class="badge host">Host</span>'
+    : p.bot ? `<span class="badge">Bot · <button class="x-link" data-act="removeBot" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">remove</button></span>`
+      : '<span class="badge plain">Ready</span>'}</div></div>`;
 
   const store = {
     get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -122,7 +128,7 @@
   socket.on('host:replaced', () => {
     roomCode = null;
     screenKey = 'replaced';
-    app.innerHTML = '<div class="stage title-screen"><span class="hand big">Brainwaves</span><p class="lead">This game is now open on another screen.</p></div>';
+    app.innerHTML = `<div class="stage title-screen">${LOGO('6rem')}<p class="lead">This game is now open on another screen.</p></div>`;
   });
   socket.on('disconnect', () => {
     if (!document.querySelector('.toast')) document.body.insertAdjacentHTML('beforeend', '<div class="toast">Reconnecting…</div>');
@@ -140,7 +146,7 @@
     clearPending();
     app.innerHTML = `
       <div class="stage title-screen">
-        <span class="hand big">Brainwaves</span>
+        ${LOGO('7rem')}
         <p class="lead">The party game where you read each other's minds</p>
         <button class="btn-paper" data-act="create">Start a party</button>
       </div>`;
@@ -208,11 +214,11 @@
   }
 
   const timer = () => `<div class="timer" data-timer role="timer" aria-label="Time left">
+      <svg viewBox="0 0 86 86" aria-hidden="true"><circle cx="43" cy="43" r="38" class="t-track"/><circle cx="43" cy="43" r="38" class="t-ring" transform="rotate(-90 43 43)" stroke-dasharray="${RING} ${RING}"/></svg>
       <span class="secs"></span>
-      <svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="38" class="t-bg"/><circle cx="42" cy="42" r="19" class="t-slice" transform="rotate(-90 42 42)" stroke-dasharray="${CIRC} ${CIRC}"/><circle cx="42" cy="42" r="38" class="t-rim"/></svg>
     </div>`;
 
-  const top = (s, timed) => `<div class="top"><span class="hand brand">Brainwaves</span>${timed ? timer() : ''}</div>`;
+  const top = (s, timed) => `<div class="top">${LOGO('2rem')}${timed ? timer() : ''}</div>`;
 
   const strip = (s) => {
     const ps = s.players.filter((p) => p.connected || p.score);
@@ -253,7 +259,7 @@
 
   const screens = {
     lobby: (s) => `
-      <div class="top"><span class="hand brand">Brainwaves</span><button class="link-btn" data-act="newRoom">New room</button></div>
+      <div class="top">${LOGO('2rem')}<button class="link-btn" data-act="newRoom">New room</button></div>
       <div class="lobby">
         <div class="joincard">
           <span class="join-title">Join on your phone</span>
@@ -297,7 +303,7 @@
       const t = s.current;
       const cands = t.spin.candidates;
       const seg = 360 / cands.length;
-      const grad = cands.map((p, i) => `${i % 2 ? '#E4DFD2' : '#F2EEE4'} ${i * seg}deg ${(i + 1) * seg}deg`).join(',');
+      const grad = cands.map((p, i) => `${p.color} ${i * seg}deg ${(i + 1) * seg}deg`).join(',');
       const labels = cands.map((p, i) => `<div class="wlabel" style="transform:rotate(${(i + 0.5) * seg}deg)"><span>${esc(p.name)}</span></div>`).join('');
       const card = t.hand[t.cardIndex];
       return `${top(s, false)}
@@ -338,7 +344,7 @@
       const t = s.current;
       const rows = t.closeCalls.map((cc) => `
         <div class="rv-item"><div class="rv-q">${esc(cc.question)}</div>
-          <div class="rv"><div class="note left">${esc(cc.a)}</div><div class="verdict maybe">?</div><div class="note">${esc(cc.b)}</div></div></div>`).join('');
+          <div class="rv"><div class="note left" style="--pc:${esc(t.active.color)}">${esc(cc.a)}</div><div class="verdict maybe">?</div><div class="note" style="--pc:${esc(t.partner.color)}">${esc(cc.b)}</div></div></div>`).join('');
       const sub = t.inAppeal
         ? `${names(t.active, t.partner)} say they meant the same thing. Audience, does it count?`
         : 'These are close. Audience, do they count as a match?';
@@ -361,7 +367,7 @@
         const d = delay(0.8 + i * step);
         const fresh = replay && r.appeal && r.appeal.q === i;
         const note = (txt, side) => (txt
-          ? `<div class="note ${side} ${x.match ? '' : 'dim'}">${esc(txt)}</div>`
+          ? `<div class="note ${side} ${x.match ? '' : 'dim'}" style="--pc:${esc(side === 'left' ? t.active.color : t.partner.color)}">${esc(txt)}</div>`
           : `<div class="note ${side} dim empty">no answer</div>`);
         return `<div class="rv-item ${fresh ? 'fresh' : ''}" style="animation-delay:${d}s">
           <div class="rv-q">${esc(x.question)}</div>
@@ -377,7 +383,7 @@
       const gainFor = (p) => {
         const streak = r.streaks.find((x) => x.playerId === p.id);
         const total = r.pairPoints + (streak ? streak.bonus : 0);
-        return `<span class="gain ${total ? '' : 'zero'}">+${total}</span>`;
+        return `<span class="gain ${total ? '' : 'zero'}" style="--pc:${esc(p.color)}">+${total}</span>`;
       };
       const streakLine = r.streaks.length
         ? `<div class="streak-line" style="animation-delay:${sumDelay + 0.6}s">Mind meld streak: ${r.streaks.map((x) => `${esc(x.name)} has ${x.streak} in a row, +${x.bonus} bonus`).join(' · ')}</div>`
@@ -390,7 +396,7 @@
         : '';
       return `
         <div class="top">
-          <span class="hand brand">Brainwaves</span>
+          ${LOGO('2rem')}
           <span class="lvl-badge lvl-${r.difficulty}" style="font-size:0.95rem">${pips(r.difficulty)} ${esc(t.card.hint)}</span>
         </div>
         <div class="rv"><span>${tag(t.active, { cls: 'big-tag' })}</span><span></span><span>${tag(t.partner, { cls: 'big-tag' })}</span></div>
@@ -430,7 +436,7 @@
           <div><div class="t">${esc(a.title)}</div><div class="w">${a.groups.map((g) => g.map((x) => esc(x.name)).join(' & ')).join(', ')}</div><div class="b">${esc(a.blurb)}</div></div></div>`).join('');
       return `${top(s, false)}
         <div class="stage" style="gap:1.75rem">
-          <div class="winner"><span class="crown">${ICON.crown}</span><span class="hand big">${esc(w.name)}</span><span class="sub">wins with ${fmt(w.score)} points</span></div>
+          <div class="winner"><span class="crown">${ICON.crown}</span>${window.BW.avatar(w, 'huge')}<span class="hand big">${esc(w.name)}</span><span class="sub">wins with ${fmt(w.score)} points</span></div>
           <div class="runners">${r.slice(1).map((p, i) => `<span class="tag"><span class="place">${i + 2}</span><span class="hand">${esc(p.name)}</span><span class="num">${fmt(p.score)}</span></span>`).join('')}</div>
           ${awards ? `<div class="awards">${awards}</div>` : ''}
           <div class="final-actions"><button class="btn-paper" data-act="again">Play again</button></div>
@@ -479,13 +485,13 @@
       const here = s.players.filter((p) => p.connected);
       const humans = here.filter((p) => !p.bot).length;
       const bots = here.length - humans;
-      const slots = Math.max(0, 6 - s.players.length);
+      const slots = Math.max(0, 5 - s.players.length); // seats + the Add a bot button fill 3 rows
       document.getElementById('table').innerHTML = `
         <div class="table-head"><h2>Players</h2><span>${humans} player${humans === 1 ? '' : 's'}${bots ? ` · ${bots} bot${bots === 1 ? '' : 's'}` : ''}</span></div>
         <div class="seats">
-          ${s.players.map((p) => tag(p, { icons: true, remove: true })).join('')}
+          ${s.players.map(seat).join('')}
           ${Array.from({ length: slots }, () => '<span class="seat">Open seat</span>').join('')}
-          <button class="btn-dashed" data-act="addBot">+ Bot</button>
+          <button class="btn-dashed" data-act="addBot">+ Add a bot</button>
         </div>`;
       const st = s.settings;
       document.getElementById('tiles').innerHTML = `
@@ -526,7 +532,7 @@
     const left = Math.max(0, (state.endsAt - (Date.now() + clockOffset)) / 1000);
     const secs = Math.ceil(left);
     el.querySelector('.secs').textContent = secs;
-    el.querySelector('.t-slice').setAttribute('stroke-dasharray', `${CIRC * Math.min(1, left / total)} ${CIRC}`);
+    el.querySelector('.t-ring').setAttribute('stroke-dasharray', `${RING * Math.min(1, left / total)} ${RING}`);
     el.classList.toggle('low', secs <= 10);
     el.setAttribute('aria-label', `${secs} seconds left`);
     if (secs <= 5 && secs > 0 && secs !== lastTick) { lastTick = secs; sfx.tick(); }

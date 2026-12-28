@@ -38,10 +38,12 @@ const BET_POINTS = 1; // audience member who bets the exact number of matches
 const TARGET_CHOICES = [7, 13, 21, 30];
 const ANSWER_CHOICES = [30, 50, 75]; // seconds the pair gets to answer
 const REVEAL_STEP = 2.6; // seconds between question reveals on the TV (keep in sync with host.js)
+// Player colours (frames, answer tints, wheel). Bright enough to read on the navy background.
 const COLORS = [
-  '#ff5d8f', '#ffb84d', '#4dd6ff', '#7cff6b', '#c77dff', '#ff7b54', '#2ee6a6',
-  '#ffd93d', '#6c8cff', '#ff9de2', '#a0e426', '#00c2c7', '#f4a261',
+  '#5AB8F0', '#F2B34C', '#E77B9A', '#6FCF97', '#A58BEA', '#4FC3D9', '#F2A05C',
+  '#A0D468', '#F08BC1', '#7FA7F5', '#E8C547', '#5ED3B8', '#D99BF0',
 ];
+const FACE_IDS = ['cat', 'frog', 'potato', 'owl', 'fox', 'bear', 'panda']; // drawn profile faces (bots are robots)
 
 // ---------------------------------------------------------------------------
 // HTTP + sockets
@@ -272,6 +274,7 @@ function addBot(room) {
     id: crypto.randomUUID().slice(0, 8),
     token: null,
     bot: true,
+    face: 'robot',
     name,
     color: COLORS.find((col) => !used.has(col)) || COLORS[room.players.length % COLORS.length],
     score: 0,
@@ -834,7 +837,7 @@ function changeSetting(room, key, value) {
 // ---------------------------------------------------------------------------
 // Views (what each screen is allowed to know)
 // ---------------------------------------------------------------------------
-const pub = (p) => (p ? { id: p.id, name: p.name, color: p.color, score: p.score, connected: p.connected, bot: !!p.bot } : null);
+const pub = (p) => (p ? { id: p.id, name: p.name, color: p.color, face: p.face, score: p.score, connected: p.connected, bot: !!p.bot } : null);
 
 function ranking(room) {
   return room.players.slice().sort((a, b) => b.score - a.score).map(pub);
@@ -1119,6 +1122,7 @@ io.on('connection', (socket) => {
           connected: false,
           socketId: null,
           removeTimer: null,
+          face: FACE_IDS.find((f) => !room.players.some((x) => x.face === f)) || pickRandom(FACE_IDS),
         };
         room.players.push(p);
       }
@@ -1133,6 +1137,7 @@ io.on('connection', (socket) => {
     clearTimeout(p.removeTimer);
     p.socketId = socket.id;
     p.connected = true;
+    if (FACE_IDS.includes(payload.face)) p.face = payload.face;
     socket.data.room = room.code;
     socket.data.playerId = p.id;
     sync(room);
@@ -1211,6 +1216,14 @@ io.on('connection', (socket) => {
     p.name = name;
     sync(room);
     ack(cb, { ok: true, name });
+  });
+
+  socket.on('player:face', (payload) => {
+    const { room, p } = playerCtx(socket);
+    const face = payload && payload.face;
+    if (!room || !FACE_IDS.includes(face)) return;
+    p.face = face;
+    sync(room);
   });
 
   socket.on('player:leave', (payload, cb) => {
