@@ -8,22 +8,36 @@ const crypto = require('crypto');
 const express = require('express');
 const { Server } = require('socket.io');
 const QRCode = require('qrcode');
-const PROMPTS = require('./prompts');
+const CARDS = require('./cards');
 
 // ---------------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------------
 const PORT = Number(process.env.PORT) || 3000;
-const ANSWER_SECONDS = 45;
-const JUDGE_SECONDS = 40;
-const SCORES_SECONDS = 9;
-const MIN_PLAYERS = 2;
-const MAX_PLAYERS = 12;
-const GUESS_POINTS = 3; // a guesser who reads the Mind Reader's mind
-const READER_POINTS = 1; // the Mind Reader, per player who matched them
+const SECONDS = {
+  choose: 40, // active player picks a card or a partner
+  spin: 7, // spinner animation on the TV
+  vote: 30, // group votes on the card
+  answer: 75, // pair answers the three questions (audience bets meanwhile)
+  judge: 30, // audience rules on close calls
+  scores: 9,
+};
+const MIN_PLAYERS = 3;
+const MAX_PLAYERS = 13;
+const DIFFICULTIES = ['easy', 'medium', 'hard', 'telepathic'];
+// Points for 0 / 1 / 2 / 3 matches, awarded to BOTH partners.
+const SCORING = {
+  easy: [0, 1, 2, 4],
+  medium: [0, 1, 3, 6],
+  hard: [0, 2, 5, 9],
+  telepathic: [0, 3, 7, 12],
+};
+const STREAK_BONUS = 2; // extra points per consecutive Mind Meld after the first
+const BET_POINTS = 1; // audience member who bets the exact number of matches
+const TARGET_CHOICES = [7, 13, 21, 30];
 const COLORS = [
-  '#ff5d8f', '#ffb84d', '#4dd6ff', '#7cff6b', '#c77dff', '#ff7b54',
-  '#2ee6a6', '#ffd93d', '#6c8cff', '#ff9de2', '#a0e426', '#00c2c7',
+  '#ff5d8f', '#ffb84d', '#4dd6ff', '#7cff6b', '#c77dff', '#ff7b54', '#2ee6a6',
+  '#ffd93d', '#6c8cff', '#ff9de2', '#a0e426', '#00c2c7', '#f4a261',
 ];
 
 // ---------------------------------------------------------------------------
@@ -83,6 +97,16 @@ async function lanAddress() {
 }
 let JOIN_BASE = `http://localhost:${PORT}`;
 
+// When the TV page was opened from a real address (e.g. an online host), phones should use
+// that same address. When it was opened as localhost, fall back to this PC's Wi-Fi address.
+function joinBaseFor(origin) {
+  try {
+    const u = new URL(String(origin || ''));
+    if (/^https?:$/.test(u.protocol) && !/^(localhost|127\.|\[::1\])/.test(u.hostname)) return u.origin;
+  } catch { /* not a URL */ }
+  return JOIN_BASE;
+}
+
 // ---------------------------------------------------------------------------
 // Fuzzy answer matching ("Pizzas" == "pizza", "the moon" == "Moon", "icecream" == "ice cream")
 // ---------------------------------------------------------------------------
@@ -122,6 +146,7 @@ function levenshtein(a, b) {
 }
 
 function similar(a, b) {
+  if (!a || !b) return false;
   const x = normalize(a);
   const y = normalize(b);
   if (!x || !y) return false;
@@ -142,6 +167,7 @@ function shuffle(arr) {
   }
   return a;
 }
+const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
 function ack(cb, payload) {
   if (typeof cb === 'function') cb(payload);
@@ -165,16 +191,6 @@ function newCode() {
   return code;
 }
 
-// When the TV page was opened from a real address (e.g. an online host), phones should use
-// that same address. When it was opened as localhost, fall back to this PC's Wi-Fi address.
-function joinBaseFor(origin) {
-  try {
-    const u = new URL(String(origin || ''));
-    if (/^https?:$/.test(u.protocol) && !/^(localhost|127\.|\[::1\])/.test(u.hostname)) return u.origin;
-  } catch { /* not a URL */ }
-  return JOIN_BASE;
-}
-
 function createRoom(origin) {
   const code = newCode();
   const joinBase = joinBaseFor(origin);
@@ -182,13 +198,24 @@ function createRoom(origin) {
     code,
     hostSocketId: null,
     players: [],
+    settings: {
+      target: 13,
+      difficulties: { easy: true, medium: true, hard: true, telepathic: true },
+      freshOnly: true,
+      audienceBets: true,
+    },
+    history: new Set(), // card ids played before (remembered by the TV's browser)
+    usedThisGame: new Set(),
+    deckRecycled: false,
+    pairStats: {},
     phase: 'lobby',
-    rounds: [],
-    roundIndex: -1,
+    turn: 0,
+    turnPointer: -1,
     current: null,
-    usedPrompts: new Set(),
+    awards: [],
     timer: null,
     phaseEndsAt: null,
+    phaseSeconds: null,
     lastPoints: {},
     touched: Date.now(),
     joinBase,
@@ -205,6 +232,8 @@ function createRoom(origin) {
 const connected = (room) => room.players.filter((p) => p.connected);
 const vipOf = (room) => connected(room)[0] || null;
 const playerById = (room, id) => room.players.find((p) => p.id === id);
+const enabledDifficulties = (room) => DIFFICULTIES.filter((d) => room.settings.difficulties[d]);
+const freshLeft = (room) => CARDS.filter((c) => room.settings.difficulties[c.difficulty] && !room.history.has(c.id)).length;
 
 function setPhase(room, phase, seconds, onEnd) {
   clearTimeout(room.timer);
@@ -218,15 +247,36 @@ function setPhase(room, phase, seconds, onEnd) {
   sync(room);
 }
 
-function pickPrompt(room) {
-  let pool = PROMPTS.filter((p) => !room.usedPrompts.has(p));
-  if (!pool.length) { room.usedPrompts.clear(); pool = PROMPTS; }
-  const prompt = pool[Math.floor(Math.random() * pool.length)];
-  room.usedPrompts.add(prompt);
-  return prompt;
+// Deal 3 cards, trying to give a mix of difficulties so the choice is a real gamble.
+function dealHand(room) {
+  const enabled = enabledDifficulties(room);
+  const available = (respectHistory) => CARDS.filter((c) => enabled.includes(c.difficulty)
+    && !room.usedThisGame.has(c.id)
+    && (!respectHistory || !room.history.has(c.id)));
+
+  let pool = available(room.settings.freshOnly);
+  if (pool.length < 3 && room.settings.freshOnly) {
+    room.deckRecycled = true; // every fresh card has been played; start reusing old ones
+    pool = available(false);
+  }
+  if (pool.length < 3) {
+    room.usedThisGame.clear();
+    pool = available(false);
+  }
+
+  const hand = [];
+  const order = shuffle(enabled);
+  for (let i = 0; i < 3; i++) {
+    const want = order[i % order.length];
+    let options = pool.filter((c) => c.difficulty === want && !hand.includes(c));
+    if (!options.length) options = pool.filter((c) => !hand.includes(c));
+    hand.push(pickRandom(options));
+  }
+  hand.forEach((c) => room.usedThisGame.add(c.id));
+  return hand.sort((a, b) => DIFFICULTIES.indexOf(a.difficulty) - DIFFICULTIES.indexOf(b.difficulty));
 }
 
-function applyPoints(room, points) {
+function addPoints(room, points) {
   room.lastPoints = points;
   for (const [id, pts] of Object.entries(points)) {
     const p = playerById(room, id);
@@ -234,189 +284,338 @@ function applyPoints(room, points) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Game flow
-//   lobby -> [answering -> (judging) -> reveal -> scores] x rounds -> final
-// ---------------------------------------------------------------------------
-function startGame(room) {
-  const ids = shuffle(connected(room).map((p) => p.id));
-  if (ids.length < MIN_PLAYERS) return;
-  room.players.forEach((p) => { p.score = 0; });
-  room.lastPoints = {};
-
-  // Small groups get more turns as Mind Reader so the game isn't over in 3 minutes.
-  const passes = ids.length <= 2 ? 3 : ids.length <= 5 ? 2 : 1;
-  const sequence = [];
-  for (let k = 0; k < passes; k++) sequence.push(...ids);
-
-  const rounds = [];
-  sequence.forEach((id, i) => {
-    rounds.push({ type: 'reader', readerId: id });
-    if ((i + 1) % 3 === 0 && i < sequence.length - 1) rounds.push({ type: 'hive' });
-  });
-  rounds.push({ type: 'hive', finale: true }); // double-points finale
-
-  room.rounds = rounds;
-  room.roundIndex = -1;
-  nextRound(room);
+function freshStats() {
+  return { matches: 0, misses: 0, bigPoints: 0, betsRight: 0, melds: 0, bestStreak: 0 };
 }
 
-function nextRound(room) {
-  room.roundIndex++;
-  if (room.roundIndex >= room.rounds.length) {
-    room.current = null;
-    return setPhase(room, 'final');
+// ---------------------------------------------------------------------------
+// Game flow (one turn):
+//   choosing --(picked a card)--> spinning --> answering
+//            \-(picked a partner)-> voting --> answering
+//   answering -> (judging close calls) -> reveal -> scores -> next turn | final
+// ---------------------------------------------------------------------------
+function startGame(room) {
+  if (connected(room).length < MIN_PLAYERS) return;
+  room.players.forEach((p) => { p.score = 0; p.stats = freshStats(); p.meldStreak = 0; });
+  room.lastPoints = {};
+  room.pairStats = {};
+  room.usedThisGame = new Set();
+  room.deckRecycled = false;
+  room.awards = [];
+  room.turn = 0;
+  room.turnPointer = Math.floor(Math.random() * room.players.length) - 1;
+  nextTurn(room);
+}
+
+function nextTurn(room) {
+  const here = connected(room);
+  if (here.length < 2) return backToLobby(room);
+  // Rotate through players in join order, skipping anyone who has dropped out.
+  let active = null;
+  for (let i = 0; i < room.players.length && !active; i++) {
+    room.turnPointer = (room.turnPointer + 1) % room.players.length;
+    const p = room.players[room.turnPointer];
+    if (p.connected) active = p;
   }
-  const plan = room.rounds[room.roundIndex];
-  if (plan.type === 'reader') {
-    const reader = playerById(room, plan.readerId);
-    if (!reader || !reader.connected) return nextRound(room); // they left; skip their turn
-  }
+  room.turn++;
+  room.lastPoints = {};
   room.current = {
-    type: plan.type,
-    readerId: plan.type === 'reader' ? plan.readerId : null,
-    finale: !!plan.finale,
-    multiplier: plan.finale ? 2 : 1,
-    prompt: pickPrompt(room),
-    answers: {},
-    judgeList: [],
-    suggested: [],
+    activeId: active.id,
+    partnerId: null,
+    mode: null, // 'card' | 'partner'
+    hand: dealHand(room),
+    cardIndex: null,
+    spinCandidates: [],
+    votes: {},
+    voteTally: null,
+    answers: {}, // pair: playerId -> [a, b, c]
+    bets: {}, // audience: playerId -> 0..3
+    autoMatch: [false, false, false],
+    closeCalls: [], // question indexes the audience must rule on
+    judgeVotes: {}, // playerId -> [question indexes they say match]
     results: null,
   };
-  room.lastPoints = {};
-  setPhase(room, 'answering', ANSWER_SECONDS, () => endAnswering(room));
+  setPhase(room, 'choosing', SECONDS.choose, () => {
+    // Took too long: random card, spinner picks the partner.
+    chooseCard(room, Math.floor(Math.random() * 3));
+  });
+}
+
+function chooseCard(room, cardIndex) {
+  const c = room.current;
+  if (room.phase !== 'choosing' || ![0, 1, 2].includes(cardIndex)) return;
+  c.mode = 'card';
+  c.cardIndex = cardIndex;
+  const candidates = connected(room).filter((p) => p.id !== c.activeId);
+  c.spinCandidates = candidates.map((p) => p.id);
+  c.partnerId = pickRandom(candidates).id;
+  setPhase(room, 'spinning', SECONDS.spin, () => startAnswering(room));
+}
+
+function choosePartner(room, partnerId) {
+  const c = room.current;
+  const partner = playerById(room, partnerId);
+  if (room.phase !== 'choosing' || !partner || !partner.connected || partnerId === c.activeId) return;
+  c.mode = 'partner';
+  c.partnerId = partnerId;
+  if (!audience(room).length) {
+    c.cardIndex = Math.floor(Math.random() * 3);
+    return startAnswering(room);
+  }
+  setPhase(room, 'voting', SECONDS.vote, () => finishVoting(room));
+}
+
+const isPair = (c, id) => id === c.activeId || id === c.partnerId;
+const audience = (room) => connected(room).filter((p) => !isPair(room.current, p.id));
+
+function maybeAllVoted(room) {
+  if (room.phase !== 'voting') return;
+  const v = audience(room);
+  if (!v.length || v.every((p) => room.current.votes[p.id] !== undefined)) finishVoting(room);
+}
+
+function finishVoting(room) {
+  if (room.phase !== 'voting') return;
+  const c = room.current;
+  const tally = [0, 0, 0];
+  Object.values(c.votes).forEach((i) => { tally[i]++; });
+  const best = Math.max(...tally);
+  const tied = [0, 1, 2].filter((i) => tally[i] === best);
+  c.voteTally = tally;
+  c.cardIndex = pickRandom(tied);
+  startAnswering(room);
+}
+
+function startAnswering(room) {
+  const card = room.current.hand[room.current.cardIndex];
+  room.history.add(card.id);
+  if (room.hostSocketId) io.to(room.hostSocketId).emit('card:played', { id: card.id });
+  setPhase(room, 'answering', SECONDS.answer, () => endAnswering(room));
 }
 
 function maybeAllAnswered(room) {
   if (room.phase !== 'answering') return;
-  const here = connected(room);
-  if (here.length && here.every((p) => room.current.answers[p.id] !== undefined)) endAnswering(room);
+  const c = room.current;
+  const pairDone = [c.activeId, c.partnerId].every((id) => {
+    const p = playerById(room, id);
+    return c.answers[id] || !p || !p.connected;
+  });
+  const audienceDone = !room.settings.audienceBets || audience(room).every((p) => c.bets[p.id] !== undefined);
+  if (pairDone && audienceDone) endAnswering(room);
 }
 
 function endAnswering(room) {
   if (room.phase !== 'answering') return;
   const c = room.current;
-  if (c.type === 'hive') return revealHive(room);
-
-  const readerAnswer = c.answers[c.readerId];
-  const guesses = Object.entries(c.answers).filter(([id]) => id !== c.readerId);
-  if (!readerAnswer || !guesses.length) return finishJudging(room, []);
-
-  c.suggested = guesses.filter(([, text]) => similar(readerAnswer, text)).map(([id]) => id);
-  c.judgeList = shuffle(guesses.map(([id, text]) => ({ id, text, suggested: c.suggested.includes(id) })));
-  setPhase(room, 'judging', JUDGE_SECONDS, () => finishJudging(room, c.suggested));
+  const a = c.answers[c.activeId] || [];
+  const b = c.answers[c.partnerId] || [];
+  c.autoMatch = [0, 1, 2].map((q) => similar(a[q], b[q]));
+  c.closeCalls = [0, 1, 2].filter((q) => !c.autoMatch[q] && a[q] && b[q]);
+  if (c.closeCalls.length && audience(room).length) {
+    return setPhase(room, 'judging', SECONDS.judge, () => finishTurn(room));
+  }
+  finishTurn(room);
 }
 
-function finishJudging(room, matchIds) {
+function maybeAllJudged(room) {
+  if (room.phase !== 'judging') return;
+  const v = audience(room);
+  if (!v.length || v.every((p) => room.current.judgeVotes[p.id])) finishTurn(room);
+}
+
+function finishTurn(room) {
   if (room.phase !== 'answering' && room.phase !== 'judging') return;
   const c = room.current;
-  const m = c.multiplier;
-  const matches = new Set(matchIds);
+  const card = c.hand[c.cardIndex];
+  const a = c.answers[c.activeId] || [];
+  const b = c.answers[c.partnerId] || [];
+
+  // Close calls count as a match if most of the audience who voted said so.
+  const judgeBallots = Object.values(c.judgeVotes);
+  const ruledMatch = (q) => {
+    const yes = judgeBallots.filter((list) => list.includes(q)).length;
+    return judgeBallots.length > 0 && yes > judgeBallots.length / 2;
+  };
+  const questions = card.questions.map((question, q) => {
+    const judged = c.closeCalls.includes(q);
+    return { question, a: a[q] || null, b: b[q] || null, match: c.autoMatch[q] || (judged && ruledMatch(q)), judged };
+  });
+  const matchCount = questions.filter((x) => x.match).length;
+  const pairPoints = SCORING[card.difficulty][matchCount];
+  const meld = matchCount === 3;
+
   const points = {};
+  const streaks = [];
+  for (const id of [c.activeId, c.partnerId]) {
+    const p = playerById(room, id);
+    if (!p) continue;
+    p.stats.matches += matchCount;
+    p.stats.misses += 3 - matchCount;
+    if (card.difficulty === 'hard' || card.difficulty === 'telepathic') p.stats.bigPoints += pairPoints;
+    let bonus = 0;
+    if (meld) {
+      p.meldStreak += 1;
+      p.stats.melds += 1;
+      p.stats.bestStreak = Math.max(p.stats.bestStreak, p.meldStreak);
+      bonus = (p.meldStreak - 1) * STREAK_BONUS;
+      if (p.meldStreak > 1) streaks.push({ playerId: id, streak: p.meldStreak, bonus });
+    } else {
+      p.meldStreak = 0;
+    }
+    if (pairPoints + bonus) points[id] = pairPoints + bonus;
+  }
 
-  const guesses = Object.entries(c.answers)
-    .filter(([id]) => id !== c.readerId)
-    .map(([playerId, text]) => {
-      const match = matches.has(playerId);
-      const pts = match ? GUESS_POINTS * m : 0;
-      if (pts) points[playerId] = pts;
-      return { playerId, text, match, points: pts };
-    });
-  const matchCount = guesses.filter((g) => g.match).length;
-  const readerPoints = matchCount * READER_POINTS * m;
-  if (readerPoints) points[c.readerId] = readerPoints;
+  const pairKey = [c.activeId, c.partnerId].sort().join('+');
+  room.pairStats[pairKey] = room.pairStats[pairKey] || { ids: [c.activeId, c.partnerId], matches: 0, turns: 0 };
+  room.pairStats[pairKey].matches += matchCount;
+  room.pairStats[pairKey].turns += 1;
 
-  // Misses first, matches last: saves the good stuff for the end of the reveal.
-  const ordered = [...shuffle(guesses.filter((g) => !g.match)), ...shuffle(guesses.filter((g) => g.match))];
-  applyPoints(room, points);
-  c.results = { readerAnswer: c.answers[c.readerId] || null, guesses: ordered, readerPoints, matchCount };
-  setPhase(room, 'reveal', 5 + ordered.length * 1.4 + 3, () => showScores(room));
+  const bets = [];
+  if (room.settings.audienceBets) {
+    for (const [playerId, bet] of Object.entries(c.bets)) {
+      const right = bet === matchCount;
+      const p = playerById(room, playerId);
+      if (right) {
+        points[playerId] = (points[playerId] || 0) + BET_POINTS;
+        if (p) p.stats.betsRight += 1;
+      }
+      bets.push({ playerId, bet, right, points: right ? BET_POINTS : 0 });
+    }
+  }
+
+  addPoints(room, points);
+  c.results = { questions, matchCount, pairPoints, meld, streaks, bets, difficulty: card.difficulty };
+  const extra = (meld ? 3 : 0) + (bets.length ? 2 : 0);
+  setPhase(room, 'reveal', 4 + questions.length * 3 + extra + 3, () => showScores(room));
 }
 
-function revealHive(room) {
-  const c = room.current;
-  const m = c.multiplier;
-  const groups = [];
-  for (const [playerId, text] of Object.entries(c.answers)) {
-    const g = groups.find((grp) => grp.items.some((it) => similar(it.text, text)));
-    if (g) g.items.push({ playerId, text });
-    else groups.push({ items: [{ playerId, text }] });
-  }
-  const points = {};
-  for (const g of groups) {
-    g.label = g.items[0].text;
-    g.points = (g.items.length - 1) * m;
-    if (g.points) g.items.forEach((it) => { points[it.playerId] = g.points; });
-  }
-  groups.sort((a, b) => a.items.length - b.items.length); // biggest group revealed last
-  applyPoints(room, points);
-  c.results = { groups };
-  setPhase(room, 'reveal', 4 + groups.length * 1.4 + 3, () => showScores(room));
+function leader(room) {
+  const top = Math.max(...room.players.map((p) => p.score));
+  return top >= room.settings.target ? top : null;
+}
+
+function endGame(room) {
+  room.awards = computeAwards(room);
+  setPhase(room, 'final');
 }
 
 function showScores(room) {
-  setPhase(room, 'scores', SCORES_SECONDS, () => nextRound(room));
+  setPhase(room, 'scores', SECONDS.scores, () => (leader(room) !== null ? endGame(room) : nextTurn(room)));
 }
 
 function advance(room) {
   if (room.phase === 'reveal') showScores(room);
-  else if (room.phase === 'scores') nextRound(room);
+  else if (room.phase === 'scores') {
+    if (leader(room) !== null) endGame(room);
+    else nextTurn(room);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// End-of-game awards
+// ---------------------------------------------------------------------------
+function computeAwards(room) {
+  const awards = [];
+  const best = (statFn, min = 1) => {
+    const scored = room.players.filter((p) => p.stats).map((p) => ({ p, v: statFn(p) }));
+    const top = Math.max(0, ...scored.map((x) => x.v));
+    if (top < min) return null;
+    return { players: scored.filter((x) => x.v === top).map((x) => x.p), value: top };
+  };
+  const names = (list) => list.map((p) => ({ name: p.name, color: p.color }));
+  const solo = (list) => list.map((p) => names([p]));
+
+  const pairs = Object.values(room.pairStats);
+  const topPair = Math.max(0, ...pairs.map((x) => x.matches));
+  if (topPair > 0) {
+    const winners = pairs.filter((x) => x.matches === topPair);
+    awards.push({
+      icon: '💞',
+      title: 'Soulmates',
+      blurb: `Most matches as a pair (${topPair})`,
+      groups: winners.map((x) => names(x.ids.map((id) => playerById(room, id)).filter(Boolean))),
+    });
+  }
+  const melder = best((p) => p.stats.melds);
+  if (melder) awards.push({ icon: '🧠', title: 'Mind Melder', blurb: `Most perfect 3/3 rounds (${melder.value})`, groups: solo(melder.players) });
+  const master = best((p) => p.stats.bigPoints);
+  if (master) awards.push({ icon: '🔮', title: 'Telepathy Master', blurb: `Most points from Hard & Telepathic cards (${master.value})`, groups: solo(master.players) });
+  const teller = best((p) => p.stats.betsRight);
+  if (teller) awards.push({ icon: '🎱', title: 'Fortune Teller', blurb: `Most correct audience bets (${teller.value})`, groups: solo(teller.players) });
+  const wolf = best((p) => p.stats.misses, 2);
+  if (wolf) awards.push({ icon: '🐺', title: 'Lone Wolf', blurb: `Most answers nobody matched (${wolf.value})`, groups: solo(wolf.players) });
+  return awards;
 }
 
 function backToLobby(room) {
   room.players = room.players.filter((p) => p.connected);
   room.players.forEach((p) => { p.score = 0; });
-  room.rounds = [];
-  room.roundIndex = -1;
   room.current = null;
   room.lastPoints = {};
+  room.turn = 0;
   setPhase(room, 'lobby');
+}
+
+function changeSetting(room, key, value) {
+  if (room.phase !== 'lobby') return;
+  const s = room.settings;
+  if (key === 'target' && TARGET_CHOICES.includes(Number(value))) s.target = Number(value);
+  if (key === 'audienceBets') s.audienceBets = !!value;
+  if (key === 'freshOnly') s.freshOnly = !!value;
+  if (key === 'difficulty' && value && DIFFICULTIES.includes(value.name)) {
+    const next = { ...s.difficulties, [value.name]: !!value.on };
+    if (DIFFICULTIES.some((d) => next[d])) s.difficulties = next; // keep at least one on
+  }
+  sync(room);
 }
 
 // ---------------------------------------------------------------------------
 // Views (what each screen is allowed to know)
 // ---------------------------------------------------------------------------
-const pub = (p) => ({ id: p.id, name: p.name, color: p.color, score: p.score, connected: p.connected });
-
-function decoratedResults(room) {
-  const c = room.current;
-  if (!c || !c.results) return null;
-  const who = (id) => {
-    const p = playerById(room, id);
-    return p ? { name: p.name, color: p.color } : { name: '?', color: '#888' };
-  };
-  if (c.type === 'hive') {
-    return { groups: c.results.groups.map((g) => ({ ...g, items: g.items.map((it) => ({ ...it, ...who(it.playerId) })) })) };
-  }
-  return { ...c.results, guesses: c.results.guesses.map((g) => ({ ...g, ...who(g.playerId) })) };
-}
+const pub = (p) => (p ? { id: p.id, name: p.name, color: p.color, score: p.score, connected: p.connected } : null);
 
 function ranking(room) {
   return room.players.slice().sort((a, b) => b.score - a.score).map(pub);
 }
 
-function baseView(room) {
+function decorate(room, id) {
+  const p = playerById(room, id);
+  return p ? { name: p.name, color: p.color } : { name: '?', color: '#888' };
+}
+
+// Shared turn info. Questions stay hidden until the card is locked in.
+function turnView(room) {
   const c = room.current;
-  const reader = c && c.readerId ? playerById(room, c.readerId) : null;
+  if (!c || room.phase === 'lobby' || room.phase === 'final') return null;
+  const cardRevealed = ['answering', 'judging', 'reveal', 'scores'].includes(room.phase);
+  return {
+    active: pub(playerById(room, c.activeId)),
+    partner: pub(playerById(room, c.partnerId)),
+    mode: c.mode,
+    hand: c.hand.map((card) => ({ hint: card.hint, difficulty: card.difficulty })),
+    cardIndex: c.cardIndex,
+    card: cardRevealed && c.cardIndex !== null ? c.hand[c.cardIndex] : null,
+    voteTally: c.voteTally,
+  };
+}
+
+function baseView(room) {
   return {
     code: room.code,
     phase: room.phase,
     endsAt: room.phaseEndsAt,
     duration: room.phaseSeconds,
     now: Date.now(),
-    round: room.roundIndex + 1,
-    totalRounds: room.rounds.length,
+    turn: room.turn,
+    settings: room.settings,
+    scoring: SCORING,
+    betPoints: BET_POINTS,
+    targetChoices: TARGET_CHOICES,
     minPlayers: MIN_PLAYERS,
     playerCount: connected(room).length,
-    current: c && room.phase !== 'lobby' && room.phase !== 'final'
-      ? {
-        type: c.type,
-        finale: c.finale,
-        multiplier: c.multiplier,
-        prompt: c.prompt,
-        reader: reader ? pub(reader) : null,
-      }
-      : null,
+    freshLeft: freshLeft(room),
+    deckRecycled: room.deckRecycled,
+    current: turnView(room),
   };
 }
 
@@ -428,14 +627,43 @@ function hostView(room) {
   v.joinUrl = room.joinUrl;
   v.joinBase = `${room.joinBase}/play`;
   v.qr = room.qr;
+  v.totalCards = CARDS.length;
+  v.historyCount = room.history.size;
   v.players = room.players.map((p) => ({
     ...pub(p),
-    vip: vip && vip.id === p.id,
-    submitted: !!(c && room.phase === 'answering' && c.answers[p.id] !== undefined),
+    vip: !!(vip && vip.id === p.id),
     roundPoints: room.lastPoints[p.id] || 0,
+    streak: p.meldStreak || 0,
+    answered: !!(c && (c.answers[p.id] || c.bets[p.id] !== undefined)),
+    voted: !!(c && c.votes[p.id] !== undefined),
+    judged: !!(c && c.judgeVotes[p.id]),
   }));
-  if (v.current && (room.phase === 'reveal' || room.phase === 'scores')) v.current.results = decoratedResults(room);
-  if (room.phase === 'final') v.ranking = ranking(room);
+  if (v.current) {
+    if (room.phase === 'spinning') {
+      v.current.spin = { candidates: c.spinCandidates.map((id) => pub(playerById(room, id))), partnerId: c.partnerId };
+    }
+    if (room.phase === 'voting' || room.phase === 'answering' || room.phase === 'judging') {
+      v.current.audience = audience(room).map((p) => p.id);
+    }
+    if (room.phase === 'judging') {
+      v.current.closeCalls = c.closeCalls.map((q) => ({
+        question: c.hand[c.cardIndex].questions[q],
+        a: c.answers[c.activeId][q],
+        b: c.answers[c.partnerId][q],
+      }));
+    }
+    if ((room.phase === 'reveal' || room.phase === 'scores') && c.results) {
+      v.current.results = {
+        ...c.results,
+        bets: c.results.bets.map((x) => ({ ...x, ...decorate(room, x.playerId) })),
+        streaks: c.results.streaks.map((x) => ({ ...x, ...decorate(room, x.playerId) })),
+      };
+    }
+  }
+  if (room.phase === 'final') {
+    v.ranking = ranking(room);
+    v.awards = room.awards;
+  }
   return v;
 }
 
@@ -444,18 +672,41 @@ function playerView(room, p) {
   const vip = vipOf(room);
   const v = baseView(room);
   v.role = 'player';
-  v.me = { ...pub(p), vip: !!(vip && vip.id === p.id) };
+  v.me = { ...pub(p), vip: !!(vip && vip.id === p.id), streak: p.meldStreak || 0 };
   const order = ranking(room);
   v.rank = order.findIndex((x) => x.id === p.id) + 1;
   v.roundPoints = room.lastPoints[p.id] || 0;
   if (v.current) {
-    v.current.isReader = c.readerId === p.id;
-    v.current.myAnswer = c.answers[p.id] !== undefined ? c.answers[p.id] : null;
-    if (room.phase === 'judging' && v.current.isReader) {
-      v.judging = { answer: c.answers[p.id], guesses: c.judgeList };
+    const t = v.current;
+    t.role = p.id === c.activeId ? 'active' : p.id === c.partnerId ? 'partner' : 'audience';
+    if (room.phase === 'choosing' && t.role === 'active') {
+      t.partnerOptions = connected(room).filter((x) => x.id !== p.id).map(pub);
+    }
+    if (room.phase === 'voting') t.myVote = c.votes[p.id] !== undefined ? c.votes[p.id] : null;
+    if (room.phase === 'answering' || room.phase === 'judging') {
+      t.myAnswers = c.answers[p.id] || null;
+      t.myBet = c.bets[p.id] !== undefined ? c.bets[p.id] : null;
+    }
+    if (room.phase === 'judging' && t.role === 'audience') {
+      t.closeCalls = c.closeCalls.map((q) => ({
+        q,
+        question: c.hand[c.cardIndex].questions[q],
+        a: c.answers[c.activeId][q],
+        b: c.answers[c.partnerId][q],
+      }));
+      t.myJudged = !!c.judgeVotes[p.id];
+    }
+    if (room.phase === 'scores' && c.results) {
+      t.matchCount = c.results.matchCount;
+      t.meld = c.results.meld;
+      const myBet = c.results.bets.find((x) => x.playerId === p.id);
+      t.myBetResult = myBet || null;
     }
   }
-  if (room.phase === 'final') v.ranking = order;
+  if (room.phase === 'final') {
+    v.ranking = order;
+    v.myAwards = room.awards.filter((a) => a.groups.some((g) => g.some((w) => w.name === p.name))).map((a) => `${a.icon} ${a.title}`);
+  }
   return v;
 }
 
@@ -470,9 +721,13 @@ function sync(room) {
 // ---------------------------------------------------------------------------
 // Socket handlers
 // ---------------------------------------------------------------------------
-function attachHost(room, socket) {
+function attachHost(room, socket, played) {
   if (room.hostSocketId && room.hostSocketId !== socket.id) {
     io.to(room.hostSocketId).emit('host:replaced');
+  }
+  if (Array.isArray(played)) {
+    const known = new Set(CARDS.map((c) => c.id));
+    played.forEach((id) => { if (known.has(id)) room.history.add(id); });
   }
   room.hostSocketId = socket.id;
   socket.data.hostOf = room.code;
@@ -492,25 +747,46 @@ function playerCtx(socket) {
   return { room, p };
 }
 
+function cleanAnswers(list) {
+  if (!Array.isArray(list)) return null;
+  const out = [0, 1, 2].map((i) => cleanText(list[i], 40));
+  return out.some(Boolean) ? out : null;
+}
+
 io.on('connection', (socket) => {
   // ----- Host (TV) -----
   socket.on('host:create', (payload, cb) => {
-    const room = createRoom(payload && payload.origin);
-    attachHost(room, socket);
+    payload = payload || {};
+    const room = createRoom(payload.origin);
+    attachHost(room, socket, payload.played);
     console.log(`Room ${room.code} created`);
     ack(cb, { ok: true, code: room.code });
   });
 
   socket.on('host:resume', (payload, cb) => {
-    const room = rooms.get(String((payload && payload.code) || '').toUpperCase());
+    payload = payload || {};
+    const room = rooms.get(String(payload.code || '').toUpperCase());
     if (!room) return ack(cb, { ok: false });
-    attachHost(room, socket);
+    attachHost(room, socket, payload.played);
     ack(cb, { ok: true, code: room.code });
+  });
+
+  socket.on('host:resetHistory', () => {
+    const room = hostRoom(socket);
+    if (!room) return;
+    room.history.clear();
+    room.deckRecycled = false;
+    sync(room);
   });
 
   socket.on('host:start', () => {
     const room = hostRoom(socket);
     if (room && room.phase === 'lobby') startGame(room);
+  });
+
+  socket.on('host:setting', (payload) => {
+    const room = hostRoom(socket);
+    if (room && payload) changeSetting(room, payload.key, payload.value);
   });
 
   socket.on('host:skip', () => {
@@ -548,6 +824,8 @@ io.on('connection', (socket) => {
           name,
           color: COLORS.find((col) => !used.has(col)) || COLORS[room.players.length % COLORS.length],
           score: 0,
+          stats: freshStats(),
+          meldStreak: 0,
           connected: false,
           socketId: null,
           removeTimer: null,
@@ -576,22 +854,57 @@ io.on('connection', (socket) => {
     if (room && room.phase === 'lobby' && vipOf(room) === p) startGame(room);
   });
 
-  socket.on('player:answer', (payload) => {
+  socket.on('player:setting', (payload) => {
     const { room, p } = playerCtx(socket);
-    if (!room || room.phase !== 'answering') return;
-    const text = cleanText(payload && payload.text, 40);
-    if (!text || room.current.answers[p.id] !== undefined) return;
-    room.current.answers[p.id] = text;
+    if (room && payload && vipOf(room) === p) changeSetting(room, payload.key, payload.value);
+  });
+
+  socket.on('player:choose', (payload) => {
+    const { room, p } = playerCtx(socket);
+    if (!room || room.phase !== 'choosing' || room.current.activeId !== p.id || !payload) return;
+    if (payload.mode === 'card') chooseCard(room, Number(payload.cardIndex));
+    if (payload.mode === 'partner') choosePartner(room, String(payload.partnerId || ''));
+  });
+
+  socket.on('player:vote', (payload) => {
+    const { room, p } = playerCtx(socket);
+    if (!room || room.phase !== 'voting' || isPair(room.current, p.id)) return;
+    const idx = Number(payload && payload.cardIndex);
+    if (![0, 1, 2].includes(idx) || room.current.votes[p.id] !== undefined) return;
+    room.current.votes[p.id] = idx;
+    sync(room);
+    maybeAllVoted(room);
+  });
+
+  socket.on('player:answers', (payload) => {
+    const { room, p } = playerCtx(socket);
+    if (!room || room.phase !== 'answering' || !isPair(room.current, p.id) || room.current.answers[p.id]) return;
+    const answers = cleanAnswers(payload && payload.answers);
+    if (!answers) return;
+    room.current.answers[p.id] = answers;
+    sync(room);
+    maybeAllAnswered(room);
+  });
+
+  socket.on('player:bet', (payload) => {
+    const { room, p } = playerCtx(socket);
+    if (!room || room.phase !== 'answering' || !room.settings.audienceBets || isPair(room.current, p.id)) return;
+    const bet = Number(payload && payload.bet);
+    if (![0, 1, 2, 3].includes(bet) || room.current.bets[p.id] !== undefined) return;
+    room.current.bets[p.id] = bet;
     sync(room);
     maybeAllAnswered(room);
   });
 
   socket.on('player:judge', (payload) => {
     const { room, p } = playerCtx(socket);
-    if (!room || room.phase !== 'judging' || room.current.readerId !== p.id) return;
-    const valid = new Set(room.current.judgeList.map((g) => g.id));
-    const ids = Array.isArray(payload && payload.matches) ? payload.matches.filter((id) => valid.has(id)) : [];
-    finishJudging(room, ids);
+    if (!room || room.phase !== 'judging' || isPair(room.current, p.id) || room.current.judgeVotes[p.id]) return;
+    const c = room.current;
+    const yes = Array.isArray(payload && payload.matches)
+      ? payload.matches.map(Number).filter((q) => c.closeCalls.includes(q)) : [];
+    c.judgeVotes[p.id] = yes;
+    sync(room);
+    maybeAllJudged(room);
   });
 
   socket.on('player:skip', () => {
@@ -622,8 +935,10 @@ io.on('connection', (socket) => {
       }, 30000);
     }
     sync(room);
-    if (room.phase === 'answering') maybeAllAnswered(room);
-    if (room.phase === 'judging' && room.current.readerId === p.id) finishJudging(room, room.current.suggested);
+    // Don't let one dropped phone stall the whole room.
+    maybeAllVoted(room);
+    maybeAllAnswered(room);
+    maybeAllJudged(room);
   });
 });
 
@@ -637,19 +952,21 @@ setInterval(() => {
       rooms.delete(code);
     }
   }
-}, 60 * 1000);
+}, 60 * 1000).unref();
 
-(async () => {
-  JOIN_BASE = (process.env.PUBLIC_URL || `http://${await lanAddress()}:${PORT}`).replace(/\/$/, '');
-  server.listen(PORT, () => {
-    console.log('');
-    console.log('  Brainwaves is running!');
-    console.log(`  TV screen:   http://localhost:${PORT}`);
-    console.log(`  Phones join: ${JOIN_BASE}/play`);
-    const others = lanCandidates().map((c) => c.address).filter((ip) => !JOIN_BASE.includes(ip));
-    if (others.length) console.log(`  (If phones can't connect, try: ${others.map((ip) => `http://${ip}:${PORT}/play`).join('  ')})`);
-    console.log('');
-  });
-})();
+if (require.main === module) {
+  (async () => {
+    JOIN_BASE = (process.env.PUBLIC_URL || `http://${await lanAddress()}:${PORT}`).replace(/\/$/, '');
+    server.listen(PORT, () => {
+      console.log('');
+      console.log('  Brainwaves is running!');
+      console.log(`  TV screen:   http://localhost:${PORT}`);
+      console.log(`  Phones join: ${JOIN_BASE}/play`);
+      const others = lanCandidates().map((c) => c.address).filter((ip) => !JOIN_BASE.includes(ip));
+      if (others.length) console.log(`  (If phones can't connect, try: ${others.map((ip) => `http://${ip}:${PORT}/play`).join('  ')})`);
+      console.log('');
+    });
+  })();
+}
 
 module.exports = { normalize, similar };

@@ -3,6 +3,16 @@
   const socket = io();
   const app = document.getElementById('app');
   const STORE_KEY = 'bw-host-code';
+  const PLAYED_KEY = 'bw-played-cards'; // card ids already played on this TV, across game nights
+  const SPIN_MS = 4600;
+  const STEP = 3; // seconds between question reveals
+
+  const DIFF = {
+    easy: { label: 'Easy', icon: '🟢' },
+    medium: { label: 'Medium', icon: '🔵' },
+    hard: { label: 'Hard', icon: '🟣' },
+    telepathic: { label: 'Telepathic', icon: '🔮' },
+  };
 
   let state = null;
   let clockOffset = 0;
@@ -12,12 +22,21 @@
   let lastTick = null;
 
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
   const initial = (name) => esc((name || '?').trim().charAt(0).toUpperCase());
   const avatar = (p, cls = '') => `<span class="avatar ${cls}" style="background:${esc(p.color)};color:#1a0b2e">${initial(p.name)}</span>`;
+  const named = (p) => `<b style="color:${esc(p.color)}">${esc(p.name)}</b>`;
   const later = (ms, fn) => pending.push(setTimeout(fn, ms));
+  const diffBadge = (d, s) => `<span class="diff diff-${d}">${DIFF[d].icon} ${DIFF[d].label}${s ? ` · up to ${s.scoring[d][3]}` : ''}</span>`;
+
   const store = {
-    get: () => { try { return localStorage.getItem(STORE_KEY); } catch { return null; } },
-    set: (v) => { try { v ? localStorage.setItem(STORE_KEY, v) : localStorage.removeItem(STORE_KEY); } catch { /* ignore */ } },
+    get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+    set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* ignore */ } },
+  };
+  const played = {
+    list() { try { return JSON.parse(store.get(PLAYED_KEY) || '[]'); } catch { return []; } },
+    add(id) { const l = played.list(); if (!l.includes(id)) { l.push(id); store.set(PLAYED_KEY, JSON.stringify(l)); } },
+    clear() { store.set(PLAYED_KEY, null); },
   };
 
   // ---------------------------------------------------------------- sound
@@ -49,31 +68,39 @@
     leave: () => tone(400, 0.2, 'triangle', 0.08, 0, 250),
     submit: () => tone(880, 0.08, 'sine', 0.1),
     tick: () => tone(1250, 0.05, 'square', 0.04),
+    click: () => tone(1800, 0.03, 'square', 0.05),
+    deal: () => [0, 0.15, 0.3].forEach((w) => tone(300, 0.12, 'triangle', 0.08, w, 600)),
     whoosh: () => tone(200, 0.6, 'sawtooth', 0.05, 0, 1400),
     mystic: () => [392, 466, 587, 698].forEach((f, i) => tone(f, 0.6, 'sine', 0.08, i * 0.12)),
     match: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.22, 'triangle', 0.13, i * 0.06)),
     miss: () => tone(220, 0.3, 'sawtooth', 0.06, 0, 140),
     fanfare: () => [523, 523, 523, 659, 784, 659, 784, 1047].forEach((f, i) => tone(f, 0.3, 'triangle', 0.13, i * 0.14)),
+    meld: () => {
+      [262, 330, 392, 523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.5, 'triangle', 0.12, i * 0.08));
+      tone(80, 1.2, 'sine', 0.2, 0, 40);
+    },
   };
 
   // ---------------------------------------------------------------- connection
   function createRoom() {
     initAudio();
-    socket.emit('host:create', { origin: location.origin }, (res) => {
-      if (res && res.ok) { roomCode = res.code; store.set(res.code); }
+    socket.emit('host:create', { origin: location.origin, played: played.list() }, (res) => {
+      if (res && res.ok) { roomCode = res.code; store.set(STORE_KEY, res.code); }
     });
   }
 
   socket.on('connect', () => {
-    const code = roomCode || store.get();
+    const code = roomCode || store.get(STORE_KEY);
     if (!code) return showTitle();
-    socket.emit('host:resume', { code }, (res) => {
+    socket.emit('host:resume', { code, played: played.list() }, (res) => {
       if (res && res.ok) { roomCode = res.code; return; }
       roomCode = null;
-      store.set(null);
+      store.set(STORE_KEY, null);
       showTitle();
     });
   });
+
+  socket.on('card:played', ({ id }) => played.add(id));
 
   socket.on('host:replaced', () => {
     roomCode = null;
@@ -83,9 +110,7 @@
   });
 
   socket.on('disconnect', () => {
-    if (!document.querySelector('.toast')) {
-      document.body.insertAdjacentHTML('beforeend', '<div class="toast">Reconnecting…</div>');
-    }
+    if (!document.querySelector('.toast')) document.body.insertAdjacentHTML('beforeend', '<div class="toast">Reconnecting…</div>');
   });
 
   socket.on('state', (s) => {
@@ -116,7 +141,7 @@
   }
 
   function render(prev, s) {
-    const key = `${s.code}:${s.phase}:${s.round}`;
+    const key = `${s.code}:${s.phase}:${s.turn}`;
     if (key !== screenKey) {
       screenKey = key;
       clearPending();
@@ -129,50 +154,82 @@
   }
 
   function playDiffSounds(prev, s) {
-    if (!prev || prev.code !== s.code) return;
-    const count = (st) => (st.players || []).filter((p) => p.connected).length;
+    if (!prev || prev.code !== s.code || prev.phase !== s.phase) return;
+    const count = (st, f) => (st.players || []).filter(f).length;
     if (s.phase === 'lobby') {
-      if (count(s) > count(prev)) sfx.join();
-      else if (count(s) < count(prev)) sfx.leave();
+      const here = (p) => p.connected;
+      if (count(s, here) > count(prev, here)) sfx.join();
+      else if (count(s, here) < count(prev, here)) sfx.leave();
     }
-    if (s.phase === 'answering' && prev.phase === 'answering') {
-      const subs = (st) => st.players.filter((p) => p.submitted).length;
-      if (subs(s) > subs(prev)) sfx.submit();
-    }
+    const flags = { answering: 'answered', voting: 'voted', judging: 'judged' };
+    const f = flags[s.phase];
+    if (f && count(s, (p) => p[f]) > count(prev, (p) => p[f])) sfx.submit();
   }
 
   function wireButtons() {
     app.querySelector('#startBtn')?.addEventListener('click', () => { initAudio(); socket.emit('host:start'); });
     app.querySelector('#skipBtn')?.addEventListener('click', () => socket.emit('host:skip'));
     app.querySelector('#againBtn')?.addEventListener('click', () => socket.emit('host:again'));
-    app.querySelector('#newRoomBtn')?.addEventListener('click', () => { store.set(null); roomCode = null; createRoom(); });
+    app.querySelector('#newRoomBtn')?.addEventListener('click', () => { store.set(STORE_KEY, null); roomCode = null; createRoom(); });
   }
+
+  // Settings buttons are re-rendered on every update, so delegate.
+  app.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-set]');
+    if (!el) return;
+    const [key, raw] = el.dataset.set.split(':');
+    if (key === 'target') socket.emit('host:setting', { key, value: Number(raw) });
+    if (key === 'audienceBets' || key === 'freshOnly') socket.emit('host:setting', { key, value: raw === 'on' });
+    if (key === 'difficulty') socket.emit('host:setting', { key, value: { name: raw, on: !state.settings.difficulties[raw] } });
+    if (key === 'reset') { played.clear(); socket.emit('host:resetHistory'); }
+  });
 
   document.addEventListener('keydown', (e) => {
     if (!state || (e.key !== 'Enter' && e.key !== ' ')) return;
-    if (document.activeElement && document.activeElement.tagName === 'BUTTON') return; // button handles it
+    if (document.activeElement && document.activeElement.tagName === 'BUTTON') return;
     if (state.phase === 'lobby') socket.emit('host:start');
     else if (state.phase === 'reveal' || state.phase === 'scores') socket.emit('host:skip');
     else if (state.phase === 'final') socket.emit('host:again');
   });
 
   function topbar(s, withTimer) {
-    const c = s.current;
-    let badge = '';
-    if (c) {
-      badge = c.finale
-        ? '<span class="badge finale">Final round · double points</span>'
-        : c.type === 'hive'
-          ? '<span class="badge hive">Hive Mind</span>'
-          : '<span class="badge reader">Mind Reader</span>';
-    }
+    const a = s.current && s.current.active;
     return `<div class="topbar">
       <h1 class="logo">Brainwaves</h1>
-      <div style="display:flex;flex-direction:column;align-items:center;gap:0.8vh">${badge}
-        <span class="round-label">Round ${s.round} of ${s.totalRounds}</span></div>
-      ${withTimer ? '<div class="timer" data-timer><span></span></div>' : '<div style="width:7vw"></div>'}
+      <div style="display:flex;flex-direction:column;align-items:center;gap:0.6vh">
+        ${a ? `<span class="big-line" style="font-size:2vw">${avatar(a)} ${named(a)}'s turn</span>` : ''}
+        <span class="round-label">Turn ${s.turn} · First to ${s.settings.target} wins</span></div>
+      ${withTimer ? '<div class="timer" data-timer><span></span></div>' : '<div class="spacer"></div>'}
     </div>`;
   }
+
+  const handView = (s, opts = {}) => {
+    const t = s.current;
+    return `<div class="hand">${t.hand.map((c, i) => {
+      let cls = `d-${c.difficulty}`;
+      if (t.cardIndex !== null && t.cardIndex !== undefined) cls += i === t.cardIndex ? ' picked' : ' dim';
+      const votes = opts.tally ? `<div class="votes">${opts.tally[i]} vote${opts.tally[i] === 1 ? '' : 's'}</div>` : '';
+      return `<div class="hcard ${cls}">
+        ${diffBadge(c.difficulty)}
+        <div class="eye">${DIFF[c.difficulty].icon}</div><div class="hint">${esc(c.hint)}</div>
+        <div class="pts-line">${s.scoring[c.difficulty].slice(1).join(' · ')} pts</div>${votes}</div>`;
+    }).join('')}</div>`;
+  };
+
+  const cardFace = (s, card) => `
+    <div class="face face-${card.difficulty}">
+      <div class="face-top">${diffBadge(card.difficulty)}<span class="hint">${esc(card.hint)}</span>
+        <span class="face-pts">1 · 2 · 3 matches = ${s.scoring[card.difficulty].slice(1).join(' · ')} pts</span></div>
+      <ol>${card.questions.map((q) => `<li>${esc(q)}</li>`).join('')}</ol></div>`;
+
+  const pairLine = (t, doneIds = []) => `
+    <div class="pair">
+      <span class="person ${doneIds.includes(t.active.id) ? 'done' : ''}">${avatar(t.active)} ${named(t.active)}</span>
+      <span class="vs">back to back</span>
+      <span class="person ${doneIds.includes(t.partner.id) ? 'done' : ''}">${named(t.partner)} ${avatar(t.partner)}</span>
+    </div>`;
+
+  const segBtn = (on, set, label) => `<button class="seg ${on ? 'on' : ''}" data-set="${set}">${label}</button>`;
 
   const screens = {
     lobby: (s) => `
@@ -180,7 +237,7 @@
         <button class="ghost" id="newRoomBtn" style="font-size:1vw;padding:0.6vh 1.2vw">New room</button></div>
       <div class="lobby-grid">
         <section class="panel join-card">
-          <div class="step">Grab your phone (same Wi-Fi) and scan</div>
+          <div class="step">Grab your phone and scan</div>
           <div class="qr" id="qr"></div>
           <div class="step">or go to</div>
           <div class="url">${esc(s.joinBase.replace(/^https?:\/\//, ''))}</div>
@@ -190,6 +247,7 @@
         <section class="panel roster">
           <h2>Players <span class="muted" id="count"></span></h2>
           <div class="player-grid" id="players"></div>
+          <div class="settings" id="settings"></div>
           <div class="lobby-foot">
             <span class="muted" id="lobbyHint"></span>
             <button id="startBtn">Start game</button>
@@ -197,140 +255,198 @@
         </section>
       </div>
       <div class="how">
-        <div><b>1 · Mind Reader</b>Each round one player is the Mind Reader and secretly answers the prompt.</div>
-        <div><b>2 · Read their mind</b>Everyone else guesses what they wrote. Match them for 3 points. The Reader gets 1 point per match.</div>
-        <div><b>3 · Hive Mind</b>Sometimes everyone answers at once. Score a point for every player who matches you.</div>
+        <div><b>1 · Your turn</b>Three cards are dealt face down. Pick a card <i>or</i> pick your partner, but not both.</div>
+        <div><b>2 · Fate decides the rest</b>Picked a card? The spinner picks your partner. Picked a partner? Everyone else votes on your card.</div>
+        <div><b>3 · Read each other's minds</b>Answer 3 questions back to back. Harder cards are worth more. 3/3 is a <b style="display:inline;color:var(--pink)">Mind Meld</b>!</div>
       </div>`,
 
-    answering: (s) => {
-      const c = s.current;
-      let body;
-      if (c.type === 'hive') {
-        body = `
-          <div class="reader-tag">🐝 Everyone think alike!</div>
-          <div class="prompt">${esc(c.prompt)}</div>
-          <div class="instructions"><span>Write what you think <b>most people</b> will say</span>
-            <span>+${c.multiplier} point for every player who matches you</span></div>`;
-      } else {
-        body = `
-          <div class="reader-tag">${avatar(c.reader)} <span><b style="color:${esc(c.reader.color)}">${esc(c.reader.name)}</b> is the Mind Reader</span></div>
-          <div class="prompt">${esc(c.prompt)}</div>
-          <div class="instructions"><span><b>${esc(c.reader.name)}:</b> secretly write your answer</span>
-            <span><b>Everyone else:</b> guess what ${esc(c.reader.name)} wrote!</span></div>`;
-      }
-      return `${topbar(s, true)}<div class="center">${body}</div><div class="submit-row" id="players"></div>`;
-    },
-
-    judging: (s) => {
-      const c = s.current;
+    choosing: (s) => {
+      const t = s.current;
       return `${topbar(s, true)}
-        <div class="center judging">
-          <div class="ball"></div>
-          <p class="big-line">${avatar(c.reader)} <span style="color:${esc(c.reader.color)}">${esc(c.reader.name)}</span> is reading your minds…</p>
-          <p class="muted" style="font-size:1.6vw;margin:0">They're checking which guesses match their answer</p>
-          <div class="prompt small">${esc(c.prompt)}</div>
+        <div class="center">
+          <p class="big-line">${avatar(t.active)} ${named(t.active)}, pick a card… or pick a partner!</p>
+          ${handView(s)}
+          <p class="sub-line">Only the hint is showing. The questions are on the back.</p>
+          ${s.deckRecycled ? '<p class="sub-line" style="color:var(--gold)">♻️ You\'ve played every fresh card! Old cards are back in the deck.</p>' : ''}
         </div>`;
     },
 
-    reveal: (s) => (s.current.type === 'hive' ? hiveReveal(s) : readerReveal(s)),
+    spinning: (s) => {
+      const t = s.current;
+      const cands = t.spin.candidates;
+      const seg = 360 / cands.length;
+      const grad = cands.map((p, i) => `${p.color} ${i * seg}deg ${(i + 1) * seg}deg`).join(',');
+      const labels = cands.map((p, i) => `<div class="wlabel" style="transform:rotate(${(i + 0.5) * seg}deg)"><span>${esc(p.name)}</span></div>`).join('');
+      const card = t.hand[t.cardIndex];
+      return `${topbar(s, false)}
+        <div class="center">
+          <p class="big-line">${named(t.active)} picked “${esc(card.hint)}” ${diffBadge(card.difficulty)}</p>
+          <div class="wheel-wrap"><div class="pointer"></div><div class="wheel" id="wheel" style="background:conic-gradient(${grad})">${labels}</div></div>
+          <div id="landed" style="min-height:5vw"></div>
+        </div>`;
+    },
+
+    voting: (s) => {
+      const t = s.current;
+      return `${topbar(s, true)}
+        <div class="center">
+          <p class="big-line">${avatar(t.active)} ${named(t.active)} picked ${named(t.partner)} ${avatar(t.partner)}</p>
+          <p class="sub-line" style="color:var(--ink);font-size:1.9vw">Everyone else: vote on their card. Hard cards are harder to match… but worth more points 😈</p>
+          ${handView(s)}
+          <div class="chips" id="voters" style="margin-top:2vh"></div>
+        </div>`;
+    },
+
+    answering: (s) => {
+      const t = s.current;
+      const how = t.mode === 'partner' && t.voteTally
+        ? `The group chose this card (${t.voteTally[t.cardIndex]} vote${t.voteTally[t.cardIndex] === 1 ? '' : 's'})`
+        : `${esc(t.active.name)} chose this card`;
+      return `${topbar(s, true)}
+        <div class="center">
+          <div id="pair"></div>
+          ${cardFace(s, t.card)}
+          <p class="sub-line">${how}. No talking, no peeking!</p>
+          ${s.settings.audienceBets ? `<p class="sub-line">Audience: bet on your phone how many they'll match (+${s.betPoints} if you're right)</p>` : ''}
+          <div class="chips" id="audience"></div>
+        </div>`;
+    },
+
+    judging: (s) => {
+      const t = s.current;
+      const rows = t.closeCalls.map((cc) => `
+        <div class="qrow"><div class="q">${esc(cc.question)}</div>
+          <div class="bubble left">${esc(cc.a)} ${avatar(t.active)}</div>
+          <div class="verdict" style="background:rgba(255,209,102,0.2);color:var(--gold)">?</div>
+          <div class="bubble">${avatar(t.partner)} ${esc(cc.b)}</div></div>`).join('');
+      return `${topbar(s, true)}
+        <div class="center">
+          <p class="big-line">🤔 Close calls! The audience decides</p>
+          <p class="sub-line">Vote on your phone: do these count as a match?</p>
+          <div class="rows">${rows}</div>
+          <div class="chips" id="judges"></div>
+        </div>`;
+    },
+
+    reveal: (s) => {
+      const t = s.current;
+      const r = t.results;
+      const rows = r.questions.map((x, i) => {
+        const d = 1.5 + i * STEP;
+        const bubble = (txt, p, side) => {
+          const delay = d + (side === 'left' ? 0.4 : 1);
+          if (!txt) return `<div class="bubble ${side} empty" style="animation-delay:${delay}s">no answer</div>`;
+          return `<div class="bubble ${side}" style="animation-delay:${delay}s">${side === 'left' ? `${esc(txt)} ${avatar(p)}` : `${avatar(p)} ${esc(txt)}`}</div>`;
+        };
+        return `<div class="qrow ${x.match ? 'match' : 'miss'}" style="animation-delay:${d}s">
+          <div class="q">${i + 1}. ${esc(x.question)}</div>
+          ${bubble(x.a, t.active, 'left')}
+          <div><div class="verdict" style="animation-delay:${d + 1.8}s">${x.match ? '✓' : '✗'}</div>
+            ${x.judged ? `<span class="judged-tag" style="animation:fade-up .4s ${d + 1.8}s both">audience ruled</span>` : ''}</div>
+          ${bubble(x.b, t.partner, 'right')}
+        </div>`;
+      }).join('');
+      const sumDelay = 1.5 + r.questions.length * STEP;
+      const summary = r.matchCount
+        ? `${r.matchCount} match${r.matchCount > 1 ? 'es' : ''} on ${DIFF[r.difficulty].label}! +${r.pairPoints} for ${esc(t.active.name)} & ${esc(t.partner.name)}`
+        : 'No matches. Their brainwaves are out of tune!';
+      const streaks = r.streaks.map((x) => `<div class="streak" style="animation-delay:${sumDelay + 2.2}s">🔥 ${named(x)} is on a ${x.streak}-Mind-Meld streak! +${x.bonus} bonus</div>`).join('');
+      const betsDelay = sumDelay + (r.meld ? 3 : 1);
+      const bets = r.bets.length
+        ? `<div class="spec-row" style="animation-delay:${betsDelay}s"><span class="muted">Audience bets:</span>
+            ${r.bets.map((x) => `<span class="chip ${x.right ? 'done' : ''}" style="opacity:1">${avatar(x)} ${esc(x.name)} bet ${x.bet}${x.right ? ` · +${fmt(x.points)}` : ''}</span>`).join('')}</div>`
+        : '';
+      return `${topbar(s, false)}
+        <div class="center">
+          <div class="round-label" style="font-size:1.8vw;color:var(--gold)">${diffBadge(r.difficulty)} ${esc(t.card.hint)}</div>
+          <div class="rows">${rows}</div>
+          <div class="summary" style="animation-delay:${sumDelay}s">${summary}</div>
+          ${streaks}
+          ${bets}
+        </div>
+        ${r.meld ? `<div class="meld" style="animation-delay:${sumDelay + 0.3}s"><div class="meld-text">🧠 MIND MELD!</div><div class="meld-sub">3 for 3. Pure telepathy.</div>${confetti(60)}</div>` : ''}
+        <button class="ghost corner" id="skipBtn">Skip ▶</button>`;
+    },
 
     scores: (s) => {
       const players = s.players.slice().sort((a, b) => b.score - a.score);
-      const max = Math.max(1, ...players.map((p) => p.score));
+      const max = Math.max(s.settings.target, ...players.map((p) => p.score));
       const rows = players.map((p, i) => `
         <div class="row" style="animation-delay:${i * 0.08}s">
           <span class="rank">${i + 1}</span>${avatar(p)}
-          <span class="nm">${esc(p.name)}</span>
+          <span class="nm">${esc(p.name)}${p.streak > 1 ? ` <span title="Mind Meld streak">🔥${p.streak}</span>` : ''}</span>
           <span class="bar"><i data-w="${(p.score / max) * 100}" style="background:${esc(p.color)}"></i></span>
-          <span>${p.score}</span>
-          <span class="delta">${p.roundPoints ? `+${p.roundPoints}` : ''}</span>
+          <span>${fmt(p.score)}</span>
+          <span class="delta">${p.roundPoints ? `+${fmt(p.roundPoints)}` : ''}</span>
         </div>`).join('');
-      const last = s.round >= s.totalRounds;
+      const over = players.length && players[0].score >= s.settings.target;
       return `${topbar(s, false)}
-        <div class="center"><h2 class="big-line">${last ? 'Final scores…' : 'Scores'}</h2><div class="board">${rows}</div></div>
-        <button class="ghost corner" id="skipBtn">${last ? 'See the winner' : 'Next round'} ▶</button>`;
+        <div class="center"><h2 class="big-line">${over ? '🏁 We have a winner…' : `Scores · first to ${s.settings.target}`}</h2><div class="board">${rows}</div></div>
+        <button class="ghost corner" id="skipBtn">${over ? 'See the winner' : 'Next turn'} ▶</button>`;
     },
 
     final: (s) => {
       const r = s.ranking;
       const col = (p, place) => (p ? `
         <div class="step-col p${place}">
-          ${place === 1 ? '<div style="font-size:5vw;animation:float 2s infinite">👑</div>' : ''}
-          ${avatar(p)}<div class="nm">${esc(p.name)}</div><div class="muted">${p.score} pts</div>
+          ${place === 1 ? '<div style="font-size:4vw;animation:float 2s infinite">👑</div>' : ''}
+          ${avatar(p)}<div class="nm">${esc(p.name)}</div><div class="muted">${fmt(p.score)} pts</div>
           <div class="block">${place}</div></div>` : '');
-      const rest = r.slice(3).map((p, i) => `${i + 4}. ${esc(p.name)} (${p.score})`).join(' · ');
+      const rest = r.slice(3).map((p, i) => `${i + 4}. ${esc(p.name)} (${fmt(p.score)})`).join(' · ');
+      const awards = (s.awards || []).map((a, i) => `
+        <div class="award" style="animation-delay:${3 + i * 0.6}s">
+          <div class="award-icon">${a.icon}</div>
+          <div><div class="award-title">${esc(a.title)}</div>
+            <div class="award-who">${a.groups.map((g) => g.map((w) => named(w)).join(' & ')).join(', ')}</div>
+            <div class="award-blurb">${esc(a.blurb)}</div></div></div>`).join('');
       return `
-        <div class="center">
-          <h1 class="logo" style="font-size:4vw">The Greatest Mind Reader is…</h1>
+        <div class="center" style="gap:2vh">
+          <h1 class="logo" style="font-size:3.4vw">The Greatest Mind Reader is…</h1>
           <div class="podium">${col(r[1], 2)}${col(r[0], 1)}${col(r[2], 3)}</div>
           ${rest ? `<div class="others">${rest}</div>` : ''}
-          <button id="againBtn" style="font-size:1.8vw;padding:1.2vh 3vw">Play again</button>
-        </div>`;
+          ${awards ? `<div class="awards">${awards}</div>` : ''}
+          <button id="againBtn" style="font-size:1.6vw;padding:1vh 3vw">Play again</button>
+        </div>${confetti(80)}`;
     },
   };
 
-  function readerReveal(s) {
-    const c = s.current;
-    const r = c.results;
-    const CARD_START = 3.2;
-    const cards = r.guesses.map((g, i) => `
-      <div class="gcard ${g.match ? 'match' : 'miss'}" style="animation-delay:${CARD_START + i * 1.4}s">
-        <div class="who">${avatar(g)} ${esc(g.name)}</div>
-        <div class="txt">${esc(g.text)}</div>
-        <div class="res">${g.match ? `✓ Mind read! +${g.points}` : '✗ No match'}</div>
-      </div>`).join('');
-    let summary;
-    if (!r.readerAnswer) summary = `${esc(c.reader.name)}'s mind was blank. No points this round!`;
-    else if (!r.guesses.length) summary = 'Nobody made a guess!';
-    else if (!r.matchCount) summary = `Nobody could read ${esc(c.reader.name)}'s mind!`;
-    else summary = `${r.matchCount} mind${r.matchCount > 1 ? 's' : ''} read! ${esc(c.reader.name)} earns +${r.readerPoints}`;
-    const summaryDelay = CARD_START + r.guesses.length * 1.4 + 0.3;
-    return `${topbar(s, false)}
-      <div class="center reveal">
-        <div class="prompt small">${esc(c.prompt)}</div>
-        <div class="reveal-head">${avatar(c.reader)} <b style="color:${esc(c.reader.color)}">${esc(c.reader.name)}</b> was thinking…</div>
-        <div class="ball"><span class="ball-text">${r.readerAnswer ? esc(r.readerAnswer) : '…nothing!'}</span></div>
-        <div class="cards">${cards}</div>
-        <div class="summary" style="animation-delay:${summaryDelay}s">${summary}</div>
-      </div>
-      <button class="ghost corner" id="skipBtn">Skip ▶</button>`;
-  }
-
-  function hiveReveal(s) {
-    const c = s.current;
-    const groups = c.results.groups;
-    const biggest = Math.max(...groups.map((g) => g.items.length));
-    const cards = groups.map((g, i) => {
-      const solo = g.items.length === 1;
-      const spelled = [...new Set(g.items.map((it) => it.text))].slice(1, 3);
-      return `
-        <div class="group ${solo ? 'solo' : ''} ${!solo && g.items.length === biggest ? 'big' : ''}" style="animation-delay:${1.5 + i * 1.4}s">
-          <div class="label">${esc(g.label)}</div>
-          ${spelled.length ? `<div class="muted" style="font-size:1.1vw;margin:-0.6vh 0 1vh">also: ${spelled.map(esc).join(', ')}</div>` : ''}
-          <div class="members">${g.items.map((it) => avatar(it)).join('')}</div>
-          <div class="pts">${solo ? 'Lone thinker · 0' : `+${g.points} each`}</div>
-        </div>`;
-    }).join('');
-    return `${topbar(s, false)}
-      <div class="center reveal">
-        <div class="prompt small">${esc(c.prompt)}</div>
-        <div class="reveal-head">🐝 How in sync is the hive?</div>
-        <div class="groups">${cards}</div>
-      </div>
-      <button class="ghost corner" id="skipBtn">Skip ▶</button>`;
+  function confetti(n) {
+    const colors = ['#ff4fd8', '#4de8ff', '#ffd166', '#3dffa2', '#c77dff'];
+    let out = '<div class="confetti">';
+    for (let i = 0; i < n; i++) {
+      out += `<i style="left:${Math.random() * 100}%;background:${colors[i % colors.length]};animation-delay:${(Math.random() * 1.5).toFixed(2)}s;animation-duration:${(2.5 + Math.random() * 2).toFixed(2)}s;transform:rotate(${Math.random() * 360}deg)"></i>`;
+    }
+    return `${out}</div>`;
   }
 
   const enter = {
+    choosing: () => { sfx.deal(); lastTick = null; },
+    spinning: (s) => {
+      const t = s.current;
+      const cands = t.spin.candidates;
+      const seg = 360 / cands.length;
+      const k = Math.max(0, cands.findIndex((p) => p.id === t.spin.partnerId));
+      const jitter = (Math.random() - 0.5) * seg * 0.6;
+      const target = 360 * 6 + (360 - (k + 0.5) * seg) + jitter;
+      const wheel = document.getElementById('wheel');
+      requestAnimationFrame(() => requestAnimationFrame(() => { wheel.style.transform = `rotate(${target}deg)`; }));
+      const TICKS = 28;
+      for (let i = 0; i < TICKS; i++) later(SPIN_MS * Math.pow(i / TICKS, 2.2), sfx.click);
+      later(SPIN_MS + 150, () => {
+        const p = cands[k];
+        document.getElementById('landed').innerHTML = `<div class="landed">${avatar(p)} ${named(p)} is the partner!</div>`;
+        sfx.match();
+      });
+    },
+    voting: () => { sfx.mystic(); lastTick = null; },
     answering: () => { sfx.whoosh(); lastTick = null; },
-    judging: () => sfx.mystic(),
+    judging: () => { sfx.mystic(); lastTick = null; },
     reveal: (s) => {
-      const c = s.current;
-      if (c.type === 'hive') {
-        c.results.groups.forEach((g, i) => later(1500 + i * 1400, () => (g.items.length > 1 ? sfx.match() : sfx.miss())));
-      } else {
-        later(800, sfx.mystic);
-        c.results.guesses.forEach((g, i) => later(3200 + i * 1400, () => (g.match ? sfx.match() : sfx.miss())));
-      }
+      const r = s.current.results;
+      r.questions.forEach((x, i) => later((1.5 + i * STEP + 1.8) * 1000, () => (x.match ? sfx.match() : sfx.miss())));
+      const sumAt = (1.5 + r.questions.length * STEP) * 1000;
+      if (r.meld) later(sumAt + 300, sfx.meld);
+      else if (r.matchCount) later(sumAt, sfx.fanfare);
     },
     scores: () => {
       requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -340,16 +456,25 @@
     final: () => later(1500, sfx.fanfare),
   };
 
+  const chips = (players, flag) => players.map((p) => `<span class="chip ${p[flag] ? 'done' : ''}">${avatar(p)} ${esc(p.name)}</span>`).join('');
+
   const update = {
     lobby: (s) => {
       const qr = document.getElementById('qr');
       if (qr && s.qr && !qr.firstChild) qr.innerHTML = `<img alt="QR code to join" src="${s.qr}">`;
       const list = s.players.map((p) => `
-        <div class="pchip ${p.connected ? '' : 'away'}">${avatar(p)}<span class="nm">${esc(p.name)}</span>${p.vip ? '<span class="crown" title="VIP">👑</span>' : ''}</div>`);
-      const empties = Math.max(0, 6 - s.players.length);
-      for (let i = 0; i < empties; i++) list.push('<div class="empty-slot"></div>');
+        <div class="pchip ${p.connected ? '' : 'away'}">${avatar(p)}<span class="nm">${esc(p.name)}</span>${p.vip ? '<span title="VIP">👑</span>' : ''}</div>`);
+      for (let i = s.players.length; i < 6; i++) list.push('<div class="empty-slot"></div>');
       document.getElementById('players').innerHTML = list.join('');
       document.getElementById('count').textContent = `(${s.playerCount})`;
+      const st = s.settings;
+      document.getElementById('settings').innerHTML = `
+        <div class="opt"><span class="opt-label">First to</span>${s.targetChoices.map((n) => segBtn(st.target === n, `target:${n}`, n)).join('')}</div>
+        <div class="opt"><span class="opt-label">Cards</span>${Object.keys(DIFF).map((d) => segBtn(st.difficulties[d], `difficulty:${d}`, `${DIFF[d].icon} ${DIFF[d].label}`)).join('')}</div>
+        <div class="opt"><span class="opt-label">Audience bets</span>${segBtn(st.audienceBets, 'audienceBets:on', 'On')}${segBtn(!st.audienceBets, 'audienceBets:off', 'Off')}</div>
+        <div class="opt"><span class="opt-label">Fresh cards only</span>${segBtn(st.freshOnly, 'freshOnly:on', 'On')}${segBtn(!st.freshOnly, 'freshOnly:off', 'Off')}
+          <span class="muted" style="font-size:1.1vw">${s.freshLeft} unplayed</span>
+          ${s.historyCount ? '<button class="seg" data-set="reset:1" title="Forget which cards you\'ve played">↺ Reset</button>' : ''}</div>`;
       const enough = s.playerCount >= s.minPlayers;
       const vip = s.players.find((p) => p.vip);
       document.getElementById('lobbyHint').textContent = !enough
@@ -357,11 +482,20 @@
         : vip ? `👑 ${vip.name} can start from their phone, or press Start` : '';
       document.getElementById('startBtn').disabled = !enough;
     },
+    voting: (s) => {
+      const el = document.getElementById('voters');
+      if (el) el.innerHTML = chips(s.players.filter((p) => s.current.audience.includes(p.id)), 'voted');
+    },
     answering: (s) => {
-      const el = document.getElementById('players');
-      if (!el) return;
-      el.innerHTML = s.players.filter((p) => p.connected).map((p) => `
-        <div class="sub ${p.submitted ? 'done' : 'waiting'}">${avatar(p)}<span class="nm">${esc(p.name)}</span></div>`).join('');
+      const t = s.current;
+      const done = s.players.filter((p) => p.answered).map((p) => p.id);
+      document.getElementById('pair').innerHTML = pairLine(t, done);
+      if (s.settings.audienceBets) {
+        document.getElementById('audience').innerHTML = chips(s.players.filter((p) => t.audience.includes(p.id)), 'answered');
+      }
+    },
+    judging: (s) => {
+      document.getElementById('judges').innerHTML = chips(s.players.filter((p) => s.current.audience.includes(p.id)), 'judged');
     },
   };
 
@@ -375,6 +509,6 @@
     el.querySelector('span').textContent = secs;
     el.style.setProperty('--p', Math.min(1, left / total));
     el.classList.toggle('low', secs <= 5);
-    if (secs <= 5 && secs > 0 && secs !== lastTick && state.phase === 'answering') { lastTick = secs; sfx.tick(); }
+    if (secs <= 5 && secs > 0 && secs !== lastTick) { lastTick = secs; sfx.tick(); }
   }, 100);
 })();

@@ -19,23 +19,39 @@ A couch party game about reading each other's minds. The TV is the game board, a
 
 ## How to play
 
-- **Mind Reader rounds:** one player is the Mind Reader and secretly answers a prompt ("A pizza topping"). Everyone else guesses what they wrote.
-  Each matching guess earns that player **3 points**, and the Mind Reader gets **1 point per match**.
-  The Mind Reader confirms matches on their phone. Close answers like "pizzas" and "Pizza" are pre-ticked.
-- **Hive Mind rounds:** everyone answers, and you get a point for every other player who said the same thing.
-- **Finale:** the last round is a double-points Hive Mind.
+1. **Your turn:** three cards are dealt face down on the TV. Each one shows a hint and its **difficulty**.
+2. **Pick the card _or_ pick the partner, but not both:**
+   - Pick the card, and the **spinner** picks your partner.
+   - Pick the partner, and **everyone else votes** on your card. Do they give you a hard one to stop you, or will that hand you big points?
+3. **Back to back:** you and your partner answer the card's 3 questions on your phones, without talking.
+4. **Score:** both partners get points for matching answers:
 
-Phones can lock or refresh mid-game. They rejoin automatically.
+   | Matches | 🟢 Easy | 🔵 Medium | 🟣 Hard | 🔮 Telepathic |
+   |---|---|---|---|---|
+   | 1 | 1 | 1 | 2 | 3 |
+   | 2 | 2 | 3 | 5 | 7 |
+   | 3 | 4 | 6 | 9 | 12 |
+
+   Answers like "pizzas" and "Pizza" match automatically. The audience votes on close calls like "Soda" vs "Coke".
+5. **Mind Meld:** 3 out of 3 is a Mind Meld 🧠. Each Mind Meld in a row after the first earns **+2 bonus** points.
+6. **Audience bets:** while the pair answers, everyone else bets how many they'll match (0–3). An exact guess earns **+1**.
+7. **Win:** first to 13 wins (or 7, 21 or 30). End-of-game awards include Soulmates, Mind Melder, Telepathy Master, Fortune Teller and Lone Wolf.
+
+**Lobby options** (on the TV or the VIP's phone): target score, which difficulties are in the deck, audience bets on or off, and **Fresh cards only**.
+Fresh cards only means the TV's browser remembers every card you've played, so they don't come back on later game nights. Use **↺ Reset** on the TV to start over.
+
+Needs 3 to 13 players. Phones can lock or refresh mid-game, and they rejoin automatically.
 
 ## Customize
 
-- Prompts live in `prompts.js`. Add your family's in-jokes.
-- Timers and points are at the top of `server.js`.
+- Cards live in `cards.js` (200 cards, 600 questions), grouped by difficulty. Each card is a hint plus 3 questions. Add your own!
+- Scoring, the streak bonus and bet points are at the top of `server.js`.
+- Timers are at the top of `server.js` too.
 
 ## Test
 
 ```
-set PORT=3999 && node server.js
+$env:PORT=3999; node server.js
 # in another terminal
-set PORT=3999 && node test/simulate.js
+$env:PORT=3999; node test/simulate.js
 ```
