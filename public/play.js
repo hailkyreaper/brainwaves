@@ -425,6 +425,7 @@
       body = `<div class="stack">
           <h2>Bots</h2>
           <p class="lead">Fill empty seats when you don't have enough players.</p>
+          <p class="ai-note ${s.aiBots ? 'on' : ''}">${s.aiBots ? 'AI is on: bots read each question and answer like a real player.' : 'AI is off. Bots use simple word lists. Add an Anthropic API key to the server to make them smarter.'}</p>
           <div class="tags">${bots.map((p) => tag(p, { remove: true })).join('') || '<span class="lead">No bots yet</span>'}</div>
           <button class="btn-dashed add-bot" data-act="addBot">+ Add a bot</button>
           <div class="skill"><span class="label-sm">Bot skill</span>

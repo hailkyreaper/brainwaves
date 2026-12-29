@@ -10,6 +10,7 @@ const { Server } = require('socket.io');
 const QRCode = require('qrcode');
 const CARDS = require('./cards');
 const { botAnswer, botBet, BOT_SKILLS } = require('./bot-brains');
+const { aiEnabled, aiAnswers, aiJudge, AI_MODEL } = require('./ai-bots');
 
 // ---------------------------------------------------------------------------
 // Config
@@ -347,7 +348,27 @@ function scheduleBots(room) {
           sync(room);
           maybeAllAnswered(room);
         };
-        botLater(room, think(), tryAnswer);
+        if (!aiEnabled()) return botLater(room, think(), tryAnswer);
+        // AI bot: ask Claude straight away, then answer after a natural pause.
+        // Any failure falls back to the word-list answer above.
+        const card = c.hand[c.cardIndex];
+        const phase = room.phase;
+        const turn = room.turn;
+        aiAnswers(card, room.settings.botSkill)
+          .then((answers) => {
+            if (room.phase !== phase || room.turn !== turn) return;
+            const wait = Math.max(0, think() - (Date.now() - started));
+            botLater(room, wait, () => {
+              if (c.answers[b.id]) return;
+              c.answers[b.id] = answers;
+              sync(room);
+              maybeAllAnswered(room);
+            });
+          })
+          .catch((err) => {
+            console.warn(`AI bot answer failed (${err.message}); using word lists`);
+            if (room.phase === phase && room.turn === turn) tryAnswer();
+          });
       } else if (room.settings.audienceBets) {
         botLater(room, think(), () => {
           if (c.bets[b.id] !== undefined) return;
@@ -360,18 +381,34 @@ function scheduleBots(room) {
   }
 
   if (room.phase === 'judging') {
-    bots.filter((b) => !isPair(c, b.id)).forEach((b) => botLater(room, think(), () => {
-      if (c.judgeVotes[b.id]) return;
-      // Bots only say "match" when the answers really are similar; otherwise they stay out of it.
+    // Word-list judge: only say "match" when the answers really are similar; otherwise stay out of it.
+    const heuristicVote = () => {
       const yes = [];
       const abstain = [];
       c.closeCalls.forEach((q) => {
         const close = closeness(c.answers[c.activeId][q], c.answers[c.partnerId][q]) >= BOT_YES_CLOSENESS;
         (close ? yes : abstain).push(q);
       });
-      c.judgeVotes[b.id] = { yes, abstain };
-      sync(room);
-      maybeAllJudged(room);
+      return { yes, abstain };
+    };
+    const card = c.hand[c.cardIndex];
+    const phase = room.phase;
+    const turn = room.turn;
+    const calls = c.closeCalls.slice();
+    // One AI ruling per close call, shared by every bot judge this round.
+    const aiVerdicts = aiEnabled()
+      ? Promise.all(calls.map((q) => aiJudge(card.questions[q], c.answers[c.activeId][q], c.answers[c.partnerId][q])))
+        .catch((err) => { console.warn(`AI bot judging failed (${err.message}); using word lists`); return null; })
+      : Promise.resolve(null);
+    bots.filter((b) => !isPair(c, b.id)).forEach((b) => botLater(room, think(), () => {
+      aiVerdicts.then((verdicts) => {
+        if (room.phase !== phase || room.turn !== turn || c.judgeVotes[b.id]) return;
+        c.judgeVotes[b.id] = verdicts
+          ? { yes: calls.filter((q, i) => verdicts[i]), abstain: [] }
+          : heuristicVote();
+        sync(room);
+        maybeAllJudged(room);
+      });
     }));
   }
 }
@@ -872,6 +909,7 @@ function baseView(room) {
     hostName: host ? host.name : null,
     answerChoices: ANSWER_CHOICES,
     botSkills: BOT_SKILLS,
+    aiBots: aiEnabled(),
     revealStep: REVEAL_STEP,
     code: room.code,
     phase: room.phase,
@@ -1301,6 +1339,7 @@ if (require.main === module) {
       console.log('  Brainwaves is running!');
       console.log(`  TV screen:   http://localhost:${PORT}`);
       console.log(`  Phones join: ${JOIN_BASE}/play`);
+      console.log(aiEnabled() ? `  AI bots: on (${AI_MODEL})` : '  AI bots: off (set ANTHROPIC_API_KEY to turn them on)');
       const others = lanCandidates().map((c) => c.address).filter((ip) => !JOIN_BASE.includes(ip));
       if (others.length) console.log(`  (If phones can't connect, try: ${others.map((ip) => `http://${ip}:${PORT}/play`).join('  ')})`);
       console.log('');

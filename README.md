@@ -44,6 +44,17 @@ Everyone picks a drawn face when they join (change it any time from the ⋯ menu
 
 Plays best with 3 to 13 players, but 2 works. With only 2 players, the card is picked randomly and there's no audience. **Testing with fewer people?** Press **＋ Add bot** in the lobby (on the TV or the VIP's phone). Bots take turns, vote, bet, judge and answer, and they sometimes "read the mind" of a human partner so you can see matches. Phones can lock or refresh mid-game, and they rejoin automatically.
 
+## AI bots (optional)
+
+Bots can use Claude (Anthropic's AI) to read each question and answer like a real player, and to judge close calls. Without it they use simple word lists.
+
+1. Get an API key at https://console.anthropic.com (API keys page). Usage is billed to that account.
+2. **On Render:** open your service → **Environment** → add `ANTHROPIC_API_KEY` with your key → save. Render redeploys automatically.
+3. **On your PC:** before `npm start`, run `$env:ANTHROPIC_API_KEY="your key"` in PowerShell.
+4. Check it works: `node test/ai-check.js` (a few tiny calls, well under a cent each).
+
+The host's **Bots** pop-up shows whether AI is on. Bots use `claude-haiku-5-5`, the cheapest Claude model (a whole game costs well under a cent); set `BOT_MODEL` to use a different Claude model. If a call fails or the key is missing, bots fall back to word lists, so the game keeps going.
+
 ## Customize
 
 - Cards live in `cards.js` (200 cards, 600 questions), grouped by difficulty. Each card is a hint plus 3 questions. Add your own!
