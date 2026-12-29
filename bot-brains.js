@@ -109,17 +109,15 @@ const answersFor = (question) => {
   return hit ? hit[1] : GENERIC;
 };
 
-// How each skill level plays: chance of "reading" a human partner's mind, and how far down the
-// popularity list the bot will reach when it guesses.
+// How far down the popularity list each skill level reaches. Bots never see their partner's answer.
 const SKILL = {
-  easy: { copy: 0.15, pick: (list) => list[Math.floor(Math.random() * list.length)] },
-  normal: { copy: 0.4, pick: (list) => list[Math.floor(Math.random() * Math.min(3, list.length))] },
-  smart: { copy: 0.65, pick: (list) => (Math.random() < 0.75 ? list[0] : list[Math.min(1, list.length - 1)]) },
+  easy: { pick: (list) => list[Math.floor(Math.random() * list.length)] },
+  normal: { pick: (list) => list[Math.floor(Math.random() * Math.min(3, list.length))] },
+  smart: { pick: (list) => (Math.random() < 0.75 ? list[0] : list[Math.min(1, list.length - 1)]) },
 };
 
-function botAnswer(question, skill, partnerAnswer) {
+function botAnswer(question, skill) {
   const s = SKILL[skill] || SKILL.normal;
-  if (partnerAnswer && Math.random() < s.copy) return partnerAnswer;
   return s.pick(answersFor(question));
 }
 

@@ -335,16 +335,12 @@ function scheduleBots(room) {
   if (room.phase === 'answering') {
     bots.forEach((b) => {
       if (isPair(c, b.id)) {
-        // Wait for a human partner to answer (up to ~20s) so the bot can sometimes "read their mind".
+        // Bots never look at their partner's answers: they answer on their own, like a person would.
         const started = Date.now();
         const tryAnswer = () => {
           if (c.answers[b.id]) return;
-          const partner = playerById(room, b.id === c.activeId ? c.partnerId : c.activeId);
-          const partnerAnswers = partner && c.answers[partner.id];
-          const waitForHuman = partner && !partner.bot && partner.connected && !partnerAnswers;
-          if (waitForHuman && Date.now() - started < 20000) return botLater(room, 1000, tryAnswer);
           const questions = c.hand[c.cardIndex].questions;
-          c.answers[b.id] = questions.map((question, q) => botAnswer(question, room.settings.botSkill, partnerAnswers && partnerAnswers[q]));
+          c.answers[b.id] = questions.map((question) => botAnswer(question, room.settings.botSkill));
           sync(room);
           maybeAllAnswered(room);
         };
