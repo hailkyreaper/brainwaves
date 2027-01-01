@@ -4,3 +4,5 @@ node_modules/
 .DS_Store
 Thumbs.db
 mockups/
+firetv/build/
+firetv/signing.jks

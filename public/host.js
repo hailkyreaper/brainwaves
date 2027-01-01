@@ -20,6 +20,8 @@
     telepathic: { name: 'Telepathic', n: 4 },
   };
 
+  const IS_TV_APP = /BrainwavesTV/.test(navigator.userAgent); // the Fire TV app (firetv/)
+
   let state = null;
   let clockOffset = 0;
   let screenKey = null;
@@ -150,6 +152,7 @@
         <p class="lead">The party game where you read each other's minds</p>
         <button class="btn-paper" data-act="create">Start a party</button>
       </div>`;
+    app.querySelector('[data-act="create"]').focus({ focusVisible: IS_TV_APP }); // so OK on a remote starts right away
   }
 
   // ---------------------------------------------------------------- input
@@ -178,6 +181,17 @@
         setTimeout(() => { if (el.isConnected) { el.textContent = 'New room'; el.classList.remove('warn'); } }, 4000);
       }
     }
+  });
+  // TV remotes: arrows move between the buttons on screen, OK (Enter) presses one.
+  document.addEventListener('keydown', (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    const buttons = [...app.querySelectorAll('button:not(:disabled)')];
+    if (!buttons.length) return;
+    e.preventDefault();
+    const at = buttons.indexOf(document.activeElement);
+    const main = app.querySelector('.btn-paper:not(:disabled)') || buttons[0];
+    (at < 0 ? main : buttons[Math.min(buttons.length - 1, Math.max(0, at + step))]).focus();
   });
   document.addEventListener('keydown', (e) => {
     if (!state || (e.key !== 'Enter' && e.key !== ' ')) return;

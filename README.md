@@ -17,6 +17,10 @@ A couch party game about reading each other's minds. The TV is the game board, a
 > **Windows firewall:** the first time you run it, Windows asks whether Node.js can use the network.
 > Allow **Private networks**, or phones won't be able to connect.
 
+## Fire TV app
+
+`firetv/` is a small app that opens the hosted game full screen on a Firestick. The built app is `public/tv.apk`, so the site serves it at `/tv.apk` for the Downloader app. Game changes show up in it automatically; it only needs rebuilding (`firetv/build.sh`) if the site's address changes. Back up `firetv/signing.jks`, which isn't in git: updates need the same key.
+
 ## How to play
 
 1. **Your turn:** three cards are dealt face down on the TV. Each one shows a hint and its **difficulty**.
